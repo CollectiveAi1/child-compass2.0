@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BarChart3, BookOpen, CalendarCheck, ClipboardList, Contact, DollarSign, LayoutDashboard, MessageCircle, Settings, ShieldCheck, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
-import { formatMoney } from '@compass/shared';
+import { formatMoney, primaryGuardian } from '@compass/shared';
 import { AppShell, type ShellNotification } from '../components/AppShell';
 import { ErrorScreen, LoadingScreen } from '../components/ui';
 import { useDashboard } from '../hooks/useCompass';
@@ -22,7 +22,7 @@ import { daysUntil } from './admin/common';
 
 const navigation = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={19}/> },
-  { id: 'enrollment', label: 'Enrollment', icon: <UserPlus size={19}/> },
+  { id: 'enrollment', label: 'Enrollment Corner', icon: <UserPlus size={19}/> },
   { id: 'children', label: 'Children', icon: <Contact size={19}/> },
   { id: 'attendance', label: 'Attendance', icon: <CalendarCheck size={19}/> },
   { id: 'staff', label: 'Staff', icon: <Users size={19}/> },
@@ -68,7 +68,7 @@ export function AdminPortal() {
   const notifications: ShellNotification[] = [
     ...overdue.map(invoice => { const child = data.children.find(item => item.id === invoice.childId); return { id: invoice.id, title: 'Payment overdue', detail: `${child ? `${child.firstName} ${child.lastName}` : 'A family'} · ${formatMoney(invoice.amount)} · ${invoice.description}`, tone: 'warning' as const }; }),
     ...expiringCredentials.map(({ member, credential }) => ({ id: `${member.id}-${credential.name}`, title: 'Credential renewal due', detail: `${member.name} — ${credential.name} ${daysUntil(credential.expires) < 0 ? 'has expired' : `expires in ${daysUntil(credential.expires)} days`}`, tone: 'warning' as const })),
-    ...newInquiries.map(application => ({ id: application.id, title: 'New enrollment inquiry', detail: `${application.children.map(child => child.name).join(', ')} · ${application.guardianName}`, tone: 'info' as const })),
+    ...newInquiries.map(application => ({ id: application.id, title: 'New enrollment inquiry', detail: `${application.children.map(child => child.name).join(', ')} · ${primaryGuardian(application).name}`, tone: 'info' as const })),
   ];
 
   const messageBadge = data.stats.unreadMessages;

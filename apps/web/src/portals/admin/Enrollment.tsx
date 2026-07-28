@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { CheckCircle2, ClipboardList, Download, Hourglass, Plus, Printer, Trash2, UserPlus, Users } from 'lucide-react';
-import type { DashboardData, EnrollmentApplication, EnrollmentChild, EnrollmentStatus } from '@compass/shared';
-import { childAge } from '@compass/shared';
+import type { DashboardData, EnrollmentApplication, EnrollmentChild, EnrollmentGuardian, EnrollmentStatus } from '@compass/shared';
+import { childAge, primaryGuardian } from '@compass/shared';
 import { Button, Modal } from '../../components/ui';
-import { useAddEnrollment, useAddEnrollmentChild, useUpdateEnrollment } from '../../hooks/useCompass';
+import { useAddEnrollment, useAddEnrollmentChild, useAddEnrollmentGuardian, useUpdateEnrollment } from '../../hooks/useCompass';
 import { downloadCsv, printReport } from '../../lib/reports';
 import { enrollmentReport } from './reportDefs';
 import { fmtShortDate, roomName, SectionHead, StatCard, todayIso } from './common';
 
 const STATUS_FLOW: EnrollmentStatus[] = ['inquiry', 'toured', 'waitlist', 'approved', 'enrolled', 'declined'];
 const STATUS_LABEL: Record<EnrollmentStatus, string> = { inquiry: 'New inquiry', toured: 'Toured', waitlist: 'Waitlist', approved: 'Approved', enrolled: 'Enrolled', declined: 'Declined' };
+
+const emptyGuardian = (): EnrollmentGuardian => ({ name: '', relationship: '', phone: '', email: '', workAddress: '' });
 
 function ChildFields({ child, index, onChange, onRemove, data, removable }: { child: EnrollmentChild; index: number; onChange: (index: number, patch: Partial<EnrollmentChild>) => void; onRemove?: (index: number) => void; data: DashboardData; removable: boolean }) {
   return <div className="family-child-row">
@@ -20,22 +22,42 @@ function ChildFields({ child, index, onChange, onRemove, data, removable }: { ch
   </div>;
 }
 
-// One application per family: siblings are added right on the form, so a
-// second child never means starting the enrollment process over.
+function GuardianFields({ guardian, index, onChange, onRemove, removable }: { guardian: EnrollmentGuardian; index: number; onChange: (index: number, patch: Partial<EnrollmentGuardian>) => void; onRemove?: (index: number) => void; removable: boolean }) {
+  return <div className="guardian-block">
+    <div className="guardian-block-head">
+      <span>{index === 0 ? 'Guardian 1 · primary contact' : `Guardian ${index + 1}`}</span>
+      {removable && onRemove ? <Button type="button" className="button-ghost button-compact" aria-label={`Remove guardian ${index + 1}`} onClick={() => onRemove(index)}><Trash2 size={14}/></Button> : null}
+    </div>
+    <div className="form-row">
+      <label>Full name<input required maxLength={80} value={guardian.name} onChange={event => onChange(index, { name: event.target.value })}/></label>
+      <label>Relationship to child<input required maxLength={40} value={guardian.relationship} onChange={event => onChange(index, { relationship: event.target.value })} placeholder="Mother, Father, Grandparent…"/></label>
+    </div>
+    <div className="form-row">
+      <label>Phone number<input required maxLength={30} value={guardian.phone} onChange={event => onChange(index, { phone: event.target.value })}/></label>
+      <label>Email{index === 0 ? '' : ' (optional)'}<input type="email" required={index === 0} maxLength={120} value={guardian.email ?? ''} onChange={event => onChange(index, { email: event.target.value })}/></label>
+    </div>
+    <label>Work address (optional)<input maxLength={160} value={guardian.workAddress ?? ''} onChange={event => onChange(index, { workAddress: event.target.value })} placeholder="Employer and address"/></label>
+  </div>;
+}
+
+// One application per family: siblings and both guardians live on the same
+// form, so a second child (or dad) never means starting the process over.
 function NewApplicationModal({ data, onClose }: { data: DashboardData; onClose: () => void }) {
   const create = useAddEnrollment();
   const defaultRoom = data.classrooms[0]?.id ?? '';
-  const [form, setForm] = useState({ guardianName: '', guardianEmail: '', guardianPhone: '', requestedStart: todayIso(), notes: '' });
+  const [form, setForm] = useState({ homeAddress: '', requestedStart: todayIso(), notes: '' });
+  const [guardians, setGuardians] = useState<EnrollmentGuardian[]>([emptyGuardian()]);
   const [children, setChildren] = useState<EnrollmentChild[]>([{ name: '', birthday: '', classroomId: defaultRoom }]);
   const setChild = (index: number, patch: Partial<EnrollmentChild>) => setChildren(current => current.map((child, i) => i === index ? { ...child, ...patch } : child));
-  return <Modal title="New family application" eyebrow="Growing the Bright Path family" onClose={onClose} wide>
-    <form className="stacked-form" onSubmit={async event => { event.preventDefault(); await create.mutateAsync({ ...form, children }); onClose(); }}>
+  const setGuardian = (index: number, patch: Partial<EnrollmentGuardian>) => setGuardians(current => current.map((guardian, i) => i === index ? { ...guardian, ...patch } : guardian));
+  return <Modal title="New family application" eyebrow="Enrollment Corner" onClose={onClose} wide>
+    <form className="stacked-form" onSubmit={async event => { event.preventDefault(); await create.mutateAsync({ ...form, guardians, children }); onClose(); }}>
+      <fieldset className="mini-fieldset"><legend>Guardians</legend>
+        {guardians.map((guardian, index) => <GuardianFields key={index} guardian={guardian} index={index} onChange={setGuardian} onRemove={index => setGuardians(current => current.filter((_, i) => i !== index))} removable={guardians.length > 1}/>)}
+        <Button type="button" className="button-teal button-compact" disabled={guardians.length >= 4} onClick={() => setGuardians(current => [...current, emptyGuardian()])}><Plus size={14}/> Add another guardian</Button>
+      </fieldset>
       <div className="form-row">
-        <label>Guardian name<input required maxLength={80} value={form.guardianName} onChange={event => setForm({ ...form, guardianName: event.target.value })}/></label>
-        <label>Guardian email<input type="email" required value={form.guardianEmail} onChange={event => setForm({ ...form, guardianEmail: event.target.value })}/></label>
-      </div>
-      <div className="form-row">
-        <label>Guardian phone<input required maxLength={30} value={form.guardianPhone} onChange={event => setForm({ ...form, guardianPhone: event.target.value })}/></label>
+        <label>Home address<input required maxLength={160} value={form.homeAddress} onChange={event => setForm({ ...form, homeAddress: event.target.value })} placeholder="Street, city, state, ZIP"/></label>
         <label>Requested start<input type="date" required value={form.requestedStart} onChange={event => setForm({ ...form, requestedStart: event.target.value })}/></label>
       </div>
       <fieldset className="mini-fieldset"><legend>Children on this application</legend>
@@ -51,8 +73,9 @@ function NewApplicationModal({ data, onClose }: { data: DashboardData; onClose: 
 // Adds a sibling to a family's existing application — same file, no restart.
 function AddChildModal({ data, application, onClose }: { data: DashboardData; application: EnrollmentApplication; onClose: () => void }) {
   const append = useAddEnrollmentChild();
+  const primary = primaryGuardian(application);
   const [child, setChild] = useState<EnrollmentChild>({ name: '', birthday: '', classroomId: data.classrooms[0]?.id ?? '' });
-  return <Modal title={`Add a child to the ${application.guardianName.split(' ').at(-1)} family file`} eyebrow={`${application.guardianName} · ${application.children.length} ${application.children.length === 1 ? 'child' : 'children'} on file`} onClose={onClose}>
+  return <Modal title={`Add a child to the ${primary.name.split(' ').at(-1)} family file`} eyebrow={`${primary.name} · ${application.children.length} ${application.children.length === 1 ? 'child' : 'children'} on file`} onClose={onClose}>
     <form className="stacked-form" onSubmit={async event => { event.preventDefault(); await append.mutateAsync({ enrollmentId: application.id, ...child }); onClose(); }}>
       <label>Child’s full name<input required maxLength={80} value={child.name} onChange={event => setChild({ ...child, name: event.target.value })}/></label>
       <div className="form-row">
@@ -64,18 +87,40 @@ function AddChildModal({ data, application, onClose }: { data: DashboardData; ap
   </Modal>;
 }
 
+// Adds a second guardian (often dad) to an open family file.
+function AddGuardianModal({ application, onClose }: { application: EnrollmentApplication; onClose: () => void }) {
+  const append = useAddEnrollmentGuardian();
+  const primary = primaryGuardian(application);
+  const [guardian, setGuardianState] = useState<EnrollmentGuardian>(emptyGuardian());
+  return <Modal title={`Add a guardian to the ${primary.name.split(' ').at(-1)} family file`} eyebrow={`${application.guardians.map(item => item.name).join(' · ')}`} onClose={onClose}>
+    <form className="stacked-form" onSubmit={async event => { event.preventDefault(); await append.mutateAsync({ enrollmentId: application.id, ...guardian }); onClose(); }}>
+      <div className="form-row">
+        <label>Full name<input required maxLength={80} value={guardian.name} onChange={event => setGuardianState({ ...guardian, name: event.target.value })}/></label>
+        <label>Relationship to child<input required maxLength={40} value={guardian.relationship} onChange={event => setGuardianState({ ...guardian, relationship: event.target.value })} placeholder="Father, Mother, Grandparent…"/></label>
+      </div>
+      <div className="form-row">
+        <label>Phone number<input required maxLength={30} value={guardian.phone} onChange={event => setGuardianState({ ...guardian, phone: event.target.value })}/></label>
+        <label>Email (optional)<input type="email" maxLength={120} value={guardian.email ?? ''} onChange={event => setGuardianState({ ...guardian, email: event.target.value })}/></label>
+      </div>
+      <label>Work address (optional)<input maxLength={160} value={guardian.workAddress ?? ''} onChange={event => setGuardianState({ ...guardian, workAddress: event.target.value })} placeholder="Employer and address"/></label>
+      <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-teal" disabled={append.isPending || !guardian.name || !guardian.relationship}>{append.isPending ? 'Adding…' : 'Add guardian'}</Button></div>
+    </form>
+  </Modal>;
+}
+
 export function EnrollmentTab({ data }: { data: DashboardData }) {
   const [adding, setAdding] = useState(false);
   const [addingChildTo, setAddingChildTo] = useState<EnrollmentApplication | null>(null);
+  const [addingGuardianTo, setAddingGuardianTo] = useState<EnrollmentApplication | null>(null);
   const update = useUpdateEnrollment();
   const open = data.enrollments.filter(application => !['enrolled', 'declined'].includes(application.status));
   const childrenInPipeline = open.reduce((sum, application) => sum + application.children.length, 0);
   const report = () => enrollmentReport(data);
 
   return <>
-    <SectionHead title="Enrollment Pipeline" subtitle="One application per family — siblings stay on the same file.">
+    <SectionHead title="Enrollment Corner" subtitle="One file per family — siblings and every guardian stay together.">
       <Button className="button-soft" onClick={() => printReport(report(), data.center.name)}><Printer size={16}/> Print</Button>
-      <Button className="button-soft" onClick={() => downloadCsv('enrollment-applications', report())}><Download size={16}/> CSV</Button>
+      <Button className="button-soft" onClick={() => downloadCsv('enrollment-corner', report())}><Download size={16}/> CSV</Button>
       <Button className="button-primary" onClick={() => setAdding(true)}><UserPlus size={16}/> New application</Button>
     </SectionHead>
 
@@ -90,29 +135,36 @@ export function EnrollmentTab({ data }: { data: DashboardData }) {
       <header><h2>Family applications</h2><span className="muted-count">{data.enrollments.length} total</span></header>
       <div className="table-scroll">
         <table className="data-table">
-          <thead><tr><th>Family / Guardian</th><th>Children</th><th>Start</th><th>Notes</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>{data.enrollments.map(application => <tr key={application.id}>
-            <td><b>{application.guardianName}</b><small>{application.guardianEmail} · {application.guardianPhone}</small></td>
+          <thead><tr><th>Family &amp; guardians</th><th>Children</th><th>Start</th><th>Notes</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>{data.enrollments.map(application => { const primary = primaryGuardian(application); return <tr key={application.id}>
+            <td>
+              <div className="family-guardians">{application.guardians.map(guardian => <span key={guardian.name + guardian.phone}><b>{guardian.name}</b><small>{guardian.relationship} · {guardian.phone}</small></span>)}</div>
+              <small className="home-line">{application.homeAddress}</small>
+            </td>
             <td><div className="family-children">{application.children.map(child => <span key={child.name + child.birthday} className="family-child-pill"><b>{child.name}</b><small>{childAge(child.birthday)} · {roomName(data, child.classroomId)}</small></span>)}</div></td>
             <td>{fmtShortDate(application.requestedStart)}</td>
             <td className="note-cell">{application.notes || '—'}</td>
             <td>
-              <select className={`status-select status-${application.status}`} value={application.status} aria-label={`Status for the ${application.guardianName} family`} disabled={application.status === 'enrolled' || update.isPending}
+              <select className={`status-select status-${application.status}`} value={application.status} aria-label={`Status for the ${primary.name} family`} disabled={application.status === 'enrolled' || update.isPending}
                 onChange={event => update.mutate({ enrollmentId: application.id, status: event.target.value })}>
                 {STATUS_FLOW.map(status => <option key={status} value={status} disabled={status === 'enrolled'}>{STATUS_LABEL[status]}</option>)}
               </select>
             </td>
             <td><div className="row-actions">
-              {!['enrolled', 'declined'].includes(application.status) ? <Button className="button-soft button-compact" onClick={() => setAddingChildTo(application)}><Plus size={14}/> Add child</Button> : null}
+              {!['enrolled', 'declined'].includes(application.status) ? <>
+                <Button className="button-soft button-compact" onClick={() => setAddingChildTo(application)}><Plus size={14}/> Add child</Button>
+                <Button className="button-soft button-compact" disabled={application.guardians.length >= 4} onClick={() => setAddingGuardianTo(application)}><Plus size={14}/> Add guardian</Button>
+              </> : null}
               {application.status === 'approved'
                 ? <Button className="button-teal button-compact" disabled={update.isPending} onClick={() => update.mutate({ enrollmentId: application.id, status: 'enrolled' })}>Enroll {application.children.length > 1 ? `all ${application.children.length}` : ''}</Button>
                 : application.status === 'enrolled' ? <span className="enrolled-check"><CheckCircle2 size={15}/> Enrolled</span> : null}
             </div></td>
-          </tr>)}</tbody>
+          </tr>; })}</tbody>
         </table>
       </div>
     </article>
     {adding ? <NewApplicationModal data={data} onClose={() => setAdding(false)}/> : null}
     {addingChildTo ? <AddChildModal data={data} application={addingChildTo} onClose={() => setAddingChildTo(null)}/> : null}
+    {addingGuardianTo ? <AddGuardianModal application={addingGuardianTo} onClose={() => setAddingGuardianTo(null)}/> : null}
   </>;
 }

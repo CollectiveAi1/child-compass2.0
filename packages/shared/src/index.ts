@@ -78,6 +78,16 @@ export interface ChildMedical {
   emergencyContacts: EmergencyContact[];
 }
 
+// State-subsidized funding (e.g. Title 20) for one child, in cents. The state
+// pays weeklyRate each week and the family owes weeklyCopay; caseNumber ties
+// payments back to the county case file.
+export interface ChildSubsidy {
+  program: string;
+  caseNumber: string;
+  weeklyRate: number;
+  weeklyCopay: number;
+}
+
 export interface Child {
   id: string;
   centerId: string;
@@ -96,6 +106,7 @@ export interface Child {
   enrolledOn?: string;
   guardianName?: string;
   guardianPhone?: string;
+  subsidy?: ChildSubsidy;
   medical?: ChildMedical;
 }
 
@@ -137,6 +148,9 @@ export interface Invoice {
   description: string;
   paidAt?: string;
   method?: string;
+  // Payment # / ID entered when the payment is applied — how state subsidy
+  // checks are reconciled against the county's remittance.
+  reference?: string;
 }
 
 export type EnrollmentStatus = 'inquiry' | 'toured' | 'waitlist' | 'approved' | 'enrolled' | 'declined';
@@ -147,19 +161,33 @@ export interface EnrollmentChild {
   classroomId: string;
 }
 
+// A guardian on a family's enrollment file. The first guardian listed is the
+// primary contact for the application.
+export interface EnrollmentGuardian {
+  name: string;
+  relationship: string;
+  phone: string;
+  email?: string;
+  workAddress?: string;
+}
+
 // One application is a family file: siblings live on the same application, so
-// adding another child never restarts the enrollment process.
+// adding another child never restarts the enrollment process. Guardians work
+// the same way — mom, dad, or another caregiver join the same file.
 export interface EnrollmentApplication {
   id: string;
   centerId: string;
-  guardianName: string;
-  guardianEmail: string;
-  guardianPhone: string;
+  homeAddress: string;
+  guardians: EnrollmentGuardian[];
   children: EnrollmentChild[];
   requestedStart: string;
   status: EnrollmentStatus;
   notes: string;
   submittedAt: string;
+}
+
+export function primaryGuardian(application: Pick<EnrollmentApplication, 'guardians'>): EnrollmentGuardian {
+  return application.guardians[0] ?? { name: 'Guardian', relationship: 'Parent', phone: '' };
 }
 
 export type MealType = 'breakfast' | 'lunch' | 'snack';

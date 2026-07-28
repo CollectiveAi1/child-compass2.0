@@ -142,6 +142,8 @@ function seed() {
       enrolledOn: ahead(-(6 + index * 21)),
       guardianName: guardianNames[index],
       guardianPhone: `(614) 555-02${(10 + index).toString()}`,
+      // Two Title 20 families: the state pays their weekly rate, one owes a co-pay.
+      subsidy: index === 5 ? { program: "Title 20", caseNumber: "ODJFS-2041-336", weeklyRate: 26800, weeklyCopay: 2500 } : index === 9 ? { program: "Title 20", caseNumber: "ODJFS-2041-518", weeklyRate: 24100, weeklyCopay: 0 } : void 0,
       medical: medicalFor(index, allergies)
     };
   });
@@ -164,7 +166,9 @@ function seed() {
     { id: "invoice-2", centerId: center.id, guardianId: "user-parent", childId: "child-1", amount: 119500, dueDate: ahead(-25), status: "paid", description: "June tuition", paidAt: ago(36e3), method: "Auto-pay card" },
     { id: "invoice-3", centerId: center.id, guardianId: "user-parent-2", childId: "child-2", amount: 124e3, dueDate: ahead(-2), status: "overdue", description: "July tuition" },
     { id: "invoice-4", centerId: center.id, guardianId: "user-parent-2", childId: "child-2", amount: 119500, dueDate: ahead(-27), status: "paid", description: "June tuition", paidAt: ago(38500), method: "ACH transfer" },
-    { id: "invoice-5", centerId: center.id, guardianId: "user-parent", childId: "child-1", amount: 4500, dueDate: ahead(9), status: "due", description: "Field trip fee \u2014 Zoo Adventure" }
+    { id: "invoice-5", centerId: center.id, guardianId: "user-parent", childId: "child-1", amount: 4500, dueDate: ahead(9), status: "due", description: "Field trip fee \u2014 Zoo Adventure" },
+    { id: "invoice-6", centerId: center.id, guardianId: "", childId: "child-6", amount: 107200, dueDate: ahead(-6), status: "paid", description: "July tuition (Title 20 subsidy) \u2014 Zoe Davis", paidAt: ago(7e3), method: "State subsidy (Title 20)", reference: "ODJFS-PMT-118274" },
+    { id: "invoice-7", centerId: center.id, guardianId: "", childId: "child-6", amount: 1e4, dueDate: ahead(3), status: "due", description: "July co-pay \u2014 Davis family" }
   ];
   const curriculum = [
     { id: "curriculum-1", centerId: center.id, classroomId: "room-sunbeams", date: today(), theme: "Little Garden, Big Ideas", goal: "Notice patterns in nature and practice describing discoveries with words, colors, and numbers.", materials: ["Magnifying glasses", "Leaf trays", "Washable paint", "Garden picture cards"], schedule: [
@@ -186,10 +190,23 @@ function seed() {
     ] }
   ];
   const enrollments = [
-    { id: "enrollment-1", centerId: center.id, guardianName: "Jamie Bell", guardianEmail: "jamie.bell@example.com", guardianPhone: "(614) 555-0301", children: [{ name: "Harper Bell", birthday: "2023-04-11", classroomId: "room-sunbeams" }, { name: "Hazel Bell", birthday: "2025-02-08", classroomId: "room-nest" }], requestedStart: ahead(21), status: "approved", notes: "Tour completed. Both girls start together \u2014 paperwork returned, ready to enroll.", submittedAt: ago(12e3) },
-    { id: "enrollment-2", centerId: center.id, guardianName: "Ana Cruz", guardianEmail: "ana.cruz@example.com", guardianPhone: "(614) 555-0302", children: [{ name: "Mateo Cruz", birthday: "2021-12-02", classroomId: "room-meadow" }], requestedStart: ahead(35), status: "toured", notes: "Family visited Tuesday. Comparing two centers.", submittedAt: ago(20500) },
-    { id: "enrollment-3", centerId: center.id, guardianName: "Morgan James", guardianEmail: "morgan.james@example.com", guardianPhone: "(614) 555-0303", children: [{ name: "Willow James", birthday: "2024-09-27", classroomId: "room-nest" }], requestedStart: ahead(14), status: "waitlist", notes: "Infant room at ratio \u2014 first on waitlist.", submittedAt: ago(3e4) },
-    { id: "enrollment-4", centerId: center.id, guardianName: "Casey OConnor", guardianEmail: "casey.oconnor@example.com", guardianPhone: "(614) 555-0304", children: [{ name: "Finn OConnor", birthday: "2022-07-19", classroomId: "room-meadow" }], requestedStart: ahead(45), status: "inquiry", notes: "Found us through the parent fair. Wants a tour next week.", submittedAt: ago(3100) }
+    {
+      id: "enrollment-1",
+      centerId: center.id,
+      homeAddress: "2214 Juniper Ave, Columbus, OH 43209",
+      guardians: [
+        { name: "Jamie Bell", relationship: "Mother", phone: "(614) 555-0301", email: "jamie.bell@example.com", workAddress: "Riverside Methodist Hospital, 3535 Olentangy River Rd" },
+        { name: "Marcus Bell", relationship: "Father", phone: "(614) 555-0311", email: "marcus.bell@example.com", workAddress: "Huntington Center, 41 S High St" }
+      ],
+      children: [{ name: "Harper Bell", birthday: "2023-04-11", classroomId: "room-sunbeams" }, { name: "Hazel Bell", birthday: "2025-02-08", classroomId: "room-nest" }],
+      requestedStart: ahead(21),
+      status: "approved",
+      notes: "Tour completed. Both girls start together \u2014 paperwork returned, ready to enroll.",
+      submittedAt: ago(12e3)
+    },
+    { id: "enrollment-2", centerId: center.id, homeAddress: "98 Larkspur Ct, Gahanna, OH 43230", guardians: [{ name: "Ana Cruz", relationship: "Mother", phone: "(614) 555-0302", email: "ana.cruz@example.com", workAddress: "Easton Town Center, 160 Easton Town Ctr" }], children: [{ name: "Mateo Cruz", birthday: "2021-12-02", classroomId: "room-meadow" }], requestedStart: ahead(35), status: "toured", notes: "Family visited Tuesday. Comparing two centers.", submittedAt: ago(20500) },
+    { id: "enrollment-3", centerId: center.id, homeAddress: "511 Bristol Rd, Westerville, OH 43081", guardians: [{ name: "Morgan James", relationship: "Parent", phone: "(614) 555-0303", email: "morgan.james@example.com" }], children: [{ name: "Willow James", birthday: "2024-09-27", classroomId: "room-nest" }], requestedStart: ahead(14), status: "waitlist", notes: "Infant room at ratio \u2014 first on waitlist.", submittedAt: ago(3e4) },
+    { id: "enrollment-4", centerId: center.id, homeAddress: "77 Sycamore St, Columbus, OH 43206", guardians: [{ name: "Casey OConnor", relationship: "Father", phone: "(614) 555-0304", email: "casey.oconnor@example.com", workAddress: "OSU Wexner Medical Center, 410 W 10th Ave" }], children: [{ name: "Finn OConnor", birthday: "2022-07-19", classroomId: "room-meadow" }], requestedStart: ahead(45), status: "inquiry", notes: "Found us through the parent fair. Wants a tour next week.", submittedAt: ago(3100) }
   ];
   const events = [
     { id: "event-1", centerId: center.id, title: "Field Trip \u2014 Zoo Adventure", date: ahead(6), time: "9:00 AM \u2013 1:00 PM", detail: "Meadow Makers visit the Columbus Zoo.", attendees: 28 },
@@ -373,6 +390,7 @@ var childCreateSchema = z.object({
   notes: z.string().max(400).optional(),
   authorizedPickup: z.array(z.string().max(80)).max(8).optional()
 });
+var subsidySchema = z.object({ program: z.string().min(1).max(60), caseNumber: z.string().max(40), weeklyRate: z.number().int().min(0).max(1e7), weeklyCopay: z.number().int().min(0).max(1e7) });
 var childUpdateSchema = z.object({
   firstName: z.string().min(1).max(40).optional(),
   lastName: z.string().min(1).max(40).optional(),
@@ -382,13 +400,15 @@ var childUpdateSchema = z.object({
   allergies: z.array(z.string().max(40)).max(12).optional(),
   notes: z.string().max(400).optional(),
   authorizedPickup: z.array(z.string().max(80)).max(8).optional(),
-  medical: medicalSchema.optional()
+  medical: medicalSchema.optional(),
+  // null clears the subsidy and returns the child to the classroom rate.
+  subsidy: subsidySchema.nullable().optional()
 });
 var enrollmentChildSchema = z.object({ name: z.string().min(1).max(80), birthday: z.string().min(4).max(20), classroomId: z.string() });
+var enrollmentGuardianSchema = z.object({ name: z.string().min(1).max(80), relationship: z.string().min(1).max(40), phone: z.string().max(30), email: z.string().max(120).optional(), workAddress: z.string().max(160).optional() });
 var enrollmentCreateSchema = z.object({
-  guardianName: z.string().min(1).max(80),
-  guardianEmail: z.string().email(),
-  guardianPhone: z.string().max(30),
+  homeAddress: z.string().max(160),
+  guardians: z.array(enrollmentGuardianSchema).min(1).max(4),
   children: z.array(enrollmentChildSchema).min(1).max(8),
   requestedStart: z.string().max(20),
   notes: z.string().max(400).optional()
@@ -406,7 +426,7 @@ var classroomCreateSchema = z.object({ name: z.string().min(1).max(60), ageRange
 var classroomUpdateSchema = z.object({ name: z.string().min(1).max(60).optional(), ageRange: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100).optional(), ratioLimit: z.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
 var invoiceCreateSchema = z.object({ childId: z.string(), amount: z.number().int().min(1).max(1e7), dueDate: z.string().min(8).max(10), description: z.string().min(1).max(120) });
 var timeEntrySchema = z.object({ userId: z.string(), clockIn: z.string().datetime({ offset: true }), clockOut: z.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
-var recordPaymentSchema = z.object({ method: z.string().min(1).max(60) });
+var recordPaymentSchema = z.object({ method: z.string().min(1).max(60), reference: z.string().max(60).optional(), amount: z.number().int().min(1).max(1e7).optional() });
 var inspectionCreateSchema = z.object({ date: z.string().min(8).max(10), type: z.enum(["annual", "renewal", "monitoring", "follow_up", "complaint"]), inspector: z.string().min(1).max(80), status: z.enum(["scheduled", "passed", "findings", "failed"]), findings: z.number().int().min(0).max(200), notes: z.string().max(500) });
 var inspectionUpdateSchema = inspectionCreateSchema.partial();
 var complaintCreateSchema = z.object({ receivedOn: z.string().min(8).max(10), source: z.enum(["parent", "staff", "anonymous", "state"]), summary: z.string().min(1).max(500) });
@@ -437,17 +457,23 @@ function syncTodayAttendanceLog(child) {
 function runWeeklyBilling(centerId) {
   const data = store();
   const week = weekMondayOf();
+  const weekLabel = (/* @__PURE__ */ new Date(`${week}T12:00:00`)).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const dueDate = /* @__PURE__ */ new Date(`${week}T12:00:00`);
   dueDate.setDate(dueDate.getDate() + 4);
   const created = [];
   for (const child of data.children.filter((item) => item.centerId === centerId)) {
     const room = data.classrooms.find((item) => item.id === child.classroomId);
-    if (!room || room.rates.weeklyTuition <= 0) continue;
-    const description = `Weekly tuition \u2014 ${room.name} (week of ${(/* @__PURE__ */ new Date(`${week}T12:00:00`)).toLocaleDateString("en-US", { month: "short", day: "numeric" })})`;
-    if (data.invoices.some((invoice2) => invoice2.childId === child.id && invoice2.description === description)) continue;
-    const invoice = { id: uid("invoice"), centerId, guardianId: child.guardianIds[0] ?? "", childId: child.id, amount: room.rates.weeklyTuition, dueDate: dueDate.toISOString().slice(0, 10), status: "due", description };
-    data.invoices.push(invoice);
-    created.push(invoice);
+    if (!room) continue;
+    const charges = child.subsidy ? [
+      { amount: child.subsidy.weeklyRate, description: `Weekly tuition (${child.subsidy.program}) \u2014 ${room.name} (week of ${weekLabel})` },
+      { amount: child.subsidy.weeklyCopay, description: `Weekly co-pay \u2014 ${room.name} (week of ${weekLabel})` }
+    ] : [{ amount: room.rates.weeklyTuition, description: `Weekly tuition \u2014 ${room.name} (week of ${weekLabel})` }];
+    for (const charge of charges) {
+      if (charge.amount <= 0 || data.invoices.some((invoice2) => invoice2.childId === child.id && invoice2.description === charge.description)) continue;
+      const invoice = { id: uid("invoice"), centerId, guardianId: child.guardianIds[0] ?? "", childId: child.id, amount: charge.amount, dueDate: dueDate.toISOString().slice(0, 10), status: "due", description: charge.description };
+      data.invoices.push(invoice);
+      created.push(invoice);
+    }
   }
   return { week, created };
 }
@@ -617,6 +643,8 @@ function createApp(broadcast = () => void 0) {
     invoice.status = "paid";
     invoice.paidAt = (/* @__PURE__ */ new Date()).toISOString();
     invoice.method = body.method;
+    if (body.amount !== void 0) invoice.amount = body.amount;
+    if (body.reference) invoice.reference = body.reference;
     broadcast("invoice:updated", invoice);
     return res.json(invoice);
   });
@@ -658,7 +686,9 @@ function createApp(broadcast = () => void 0) {
     const child = store().children.find((item) => item.id === req.params.childId && item.centerId === req.user.centerId);
     if (!child || req.user.role === "teacher" && !req.user.classroomIds.includes(child.classroomId)) return res.status(404).json({ error: "not_found", message: "Child not found in your classroom." });
     if (body.classroomId && !store().classrooms.some((room) => room.id === body.classroomId && room.centerId === req.user.centerId)) return res.status(404).json({ error: "not_found", message: "Classroom not found." });
-    Object.assign(child, body);
+    const { subsidy, ...rest } = body;
+    Object.assign(child, rest);
+    if (subsidy !== void 0) child.subsidy = subsidy ?? void 0;
     broadcast("data:updated", { type: "child", id: child.id });
     return res.json(child);
   });
@@ -682,6 +712,17 @@ function createApp(broadcast = () => void 0) {
     broadcast("data:updated", { type: "enrollment", id: application.id });
     return res.status(201).json(application);
   });
+  app2.post("/api/enrollments/:enrollmentId/guardians", authenticate, allow("admin"), (req, res) => {
+    const body = parseBody(enrollmentGuardianSchema, req.body, res);
+    if (!body) return;
+    const application = store().enrollments.find((item) => item.id === req.params.enrollmentId && item.centerId === req.user.centerId);
+    if (!application) return res.status(404).json({ error: "not_found", message: "Application not found." });
+    if (application.status === "enrolled" || application.status === "declined") return res.status(409).json({ error: "conflict", message: "This application is closed \u2014 start a new one for this family." });
+    if (application.guardians.length >= 4) return res.status(409).json({ error: "conflict", message: "This family file already has four guardians." });
+    application.guardians.push(body);
+    broadcast("data:updated", { type: "enrollment", id: application.id });
+    return res.status(201).json(application);
+  });
   app2.patch("/api/enrollments/:enrollmentId", authenticate, allow("admin"), (req, res) => {
     const body = parseBody(enrollmentUpdateSchema, req.body, res);
     if (!body) return;
@@ -691,6 +732,7 @@ function createApp(broadcast = () => void 0) {
     if (body.status && body.status !== application.status) {
       application.status = body.status;
       if (body.status === "enrolled") {
+        const primary = application.guardians[0];
         for (const enrollee of application.children) {
           const [firstName, ...rest] = enrollee.name.split(" ");
           const child = {
@@ -705,11 +747,11 @@ function createApp(broadcast = () => void 0) {
             allergies: [],
             notes: "Newly enrolled \u2014 welcome packet in progress.",
             attendanceStatus: "expected",
-            authorizedPickup: [application.guardianName],
+            authorizedPickup: application.guardians.map((guardian) => guardian.name),
             enrolledOn: today(),
-            guardianName: application.guardianName,
-            guardianPhone: application.guardianPhone,
-            medical: { physician: "", physicianPhone: "", conditions: "None reported", medications: "None", lastPhysical: "", immunizations: [], emergencyContacts: [{ name: application.guardianName, relation: "Parent", phone: application.guardianPhone }] }
+            guardianName: primary.name,
+            guardianPhone: primary.phone,
+            medical: { physician: "", physicianPhone: "", conditions: "None reported", medications: "None", lastPhysical: "", immunizations: [], emergencyContacts: application.guardians.map((guardian) => ({ name: guardian.name, relation: guardian.relationship, phone: guardian.phone })) }
           };
           store().children.push(child);
           const room = store().classrooms.find((item) => item.id === enrollee.classroomId);
