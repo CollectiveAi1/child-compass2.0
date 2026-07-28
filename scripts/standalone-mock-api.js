@@ -10,21 +10,30 @@
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     return monday.toISOString().slice(0, 10);
   };
-  // Mirrors the server's recurring tuition generator: one invoice per child per
-  // week from their classroom's saved weekly rate, idempotent by description.
+  // Mirrors the server's recurring tuition generator. Subsidized (Title 20)
+  // children split into the state's weekly rate plus the family co-pay;
+  // everyone else gets their classroom's weekly rate. Idempotent by description.
   function runWeeklyBilling(centerId) {
     const week = weekMondayOf();
+    const weekLabel = new Date(`${week}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const dueDate = new Date(`${week}T12:00:00`);
     dueDate.setDate(dueDate.getDate() + 4);
     const created = [];
     for (const child of db.children) {
       const room = db.classrooms.find(item => item.id === child.classroomId);
-      if (!room || room.rates.weeklyTuition <= 0) continue;
-      const description = `Weekly tuition — ${room.name} (week of ${new Date(`${week}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`;
-      if (db.invoices.some(invoice => invoice.childId === child.id && invoice.description === description)) continue;
-      const invoice = { id: uid('invoice'), centerId, guardianId: child.guardianIds[0] || '', childId: child.id, amount: room.rates.weeklyTuition, dueDate: dueDate.toISOString().slice(0, 10), status: 'due', description };
-      db.invoices.push(invoice);
-      created.push(invoice);
+      if (!room) continue;
+      const charges = child.subsidy
+        ? [
+            { amount: child.subsidy.weeklyRate, description: `Weekly tuition (${child.subsidy.program}) — ${room.name} (week of ${weekLabel})` },
+            { amount: child.subsidy.weeklyCopay, description: `Weekly co-pay — ${room.name} (week of ${weekLabel})` },
+          ]
+        : [{ amount: room.rates.weeklyTuition, description: `Weekly tuition — ${room.name} (week of ${weekLabel})` }];
+      for (const charge of charges) {
+        if (charge.amount <= 0 || db.invoices.some(invoice => invoice.childId === child.id && invoice.description === charge.description)) continue;
+        const invoice = { id: uid('invoice'), centerId, guardianId: child.guardianIds[0] || '', childId: child.id, amount: charge.amount, dueDate: dueDate.toISOString().slice(0, 10), status: 'due', description: charge.description };
+        db.invoices.push(invoice);
+        created.push(invoice);
+      }
     }
     return { week, created };
   }
@@ -166,6 +175,8 @@
       const invoice = db.invoices.find(item => item.id === match[1]);
       if (!invoice) return notFound('Invoice not found.');
       invoice.status = 'paid'; invoice.paidAt = new Date().toISOString(); invoice.method = body.method;
+      if (body.amount !== undefined) invoice.amount = body.amount;
+      if (body.reference) invoice.reference = body.reference;
       return json(invoice);
     }
     if (path === '/invoices' && method === 'POST' && user.role === 'admin') {
@@ -197,7 +208,9 @@
       if (user.role === 'parent') return forbidden('This action is not available for your role.');
       const child = db.children.find(item => item.id === match[1]);
       if (!child || (user.role === 'teacher' && !user.classroomIds.includes(child.classroomId))) return notFound('Child not found in your classroom.');
-      Object.assign(child, body);
+      const { subsidy, ...rest } = body;
+      Object.assign(child, rest);
+      if (subsidy !== undefined) child.subsidy = subsidy || undefined;
       return json(child);
     }
     if (path === '/enrollments' && method === 'POST' && user.role === 'admin') {
@@ -212,6 +225,14 @@
       application.children.push(body);
       return json(application, 201);
     }
+    if ((match = path.match(/^\/enrollments\/([^/]+)\/guardians$/)) && method === 'POST' && user.role === 'admin') {
+      const application = db.enrollments.find(item => item.id === match[1]);
+      if (!application) return notFound('Application not found.');
+      if (application.status === 'enrolled' || application.status === 'declined') return json({ error: 'conflict', message: 'This application is closed — start a new one for this family.' }, 409);
+      if (application.guardians.length >= 4) return json({ error: 'conflict', message: 'This family file already has four guardians.' }, 409);
+      application.guardians.push(body);
+      return json(application, 201);
+    }
     if ((match = path.match(/^\/enrollments\/([^/]+)$/)) && method === 'PATCH' && user.role === 'admin') {
       const application = db.enrollments.find(item => item.id === match[1]);
       if (!application) return notFound('Application not found.');
@@ -219,14 +240,15 @@
       if (body.status && body.status !== application.status) {
         application.status = body.status;
         if (body.status === 'enrolled') {
+          const primary = application.guardians[0];
           for (const enrollee of application.children) {
             const [firstName, ...rest] = enrollee.name.split(' ');
             const child = {
               id: uid('child'), centerId: user.centerId, classroomId: enrollee.classroomId, guardianIds: [],
               firstName: firstName || enrollee.name, lastName: rest.join(' ') || '—', birthday: enrollee.birthday, avatar: 'mint',
               allergies: [], notes: 'Newly enrolled — welcome packet in progress.', attendanceStatus: 'expected',
-              authorizedPickup: [application.guardianName], enrolledOn: today(), guardianName: application.guardianName, guardianPhone: application.guardianPhone,
-              medical: { physician: '', physicianPhone: '', conditions: 'None reported', medications: 'None', lastPhysical: '', immunizations: [], emergencyContacts: [{ name: application.guardianName, relation: 'Parent', phone: application.guardianPhone }] },
+              authorizedPickup: application.guardians.map(guardian => guardian.name), enrolledOn: today(), guardianName: primary.name, guardianPhone: primary.phone,
+              medical: { physician: '', physicianPhone: '', conditions: 'None reported', medications: 'None', lastPhysical: '', immunizations: [], emergencyContacts: application.guardians.map(guardian => ({ name: guardian.name, relation: guardian.relationship, phone: guardian.phone })) },
             };
             db.children.push(child);
             const room = db.classrooms.find(item => item.id === enrollee.classroomId);

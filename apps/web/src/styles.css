@@ -433,6 +433,19 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3,.logo-lockup{font-family:'Nunito','DM Sans',san
 .family-child-pill b{font-size:12px}
 .family-child-pill small{font-size:10.5px;color:#7c8ba0}
 
+/* Enrollment Corner: guardians on the family file */
+.guardian-block{border:1px solid #e2e9f2;border-radius:12px;padding:12px 14px;display:grid;gap:9px;background:#fbfdff}
+.guardian-block-head{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:#6a7c95}
+.family-guardians{display:grid;gap:6px}
+.family-guardians span{display:grid}
+.family-guardians b{font-size:13px}
+.family-guardians small{font-size:11px;color:#7c8ba0}
+.home-line{display:block;margin-top:6px;font-size:10.5px;color:#94a3b8}
+
+/* Billing: subsidy families & payment references */
+.subsidy-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:#e6f7f4;border:1px solid #bfe9e2;color:#0f766e;font-size:11px;font-weight:800;margin-right:6px}
+.ref-note{display:block;font-size:10.5px;color:#7c8ba0;margin-top:2px}
+
 /* Billing: classroom rates & recurring tuition */
 .rate-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:13px}
 .rate-card{border:1px solid var(--line);border-radius:15px;background:#fbfcfe;padding:15px;display:grid;gap:12px;align-content:start}

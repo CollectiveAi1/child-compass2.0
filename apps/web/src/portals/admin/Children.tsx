@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, HeartPulse, Pencil, Phone, Printer, Search, Stethoscope, Syringe, UserPlus } from 'lucide-react';
+import { ChevronRight, HandCoins, HeartPulse, Pencil, Phone, Printer, Search, Stethoscope, Syringe, UserPlus } from 'lucide-react';
 import type { Child, ChildMedical, DashboardData } from '@compass/shared';
-import { childAge } from '@compass/shared';
+import { childAge, formatMoney } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
 import { useAddChild, useUpdateChild } from '../../hooks/useCompass';
 import { printReport } from '../../lib/reports';
 import { fmtDate, fmtTime, roomName, SectionHead, todayIso } from './common';
 
 const emptyMedical: ChildMedical = { physician: '', physicianPhone: '', conditions: '', medications: '', lastPhysical: '', immunizations: [], emergencyContacts: [] };
+
+const dollars = (cents: number) => (cents / 100).toFixed(2);
+const toCents = (value: string) => Math.round((Number(value) || 0) * 100);
 
 function AddChildModal({ data, onClose }: { data: DashboardData; onClose: () => void }) {
   const create = useAddChild();
@@ -42,10 +45,15 @@ function AddChildModal({ data, onClose }: { data: DashboardData; onClose: () => 
 function EditProfileModal({ data, child, onClose }: { data: DashboardData; child: Child; onClose: () => void }) {
   const update = useUpdateChild();
   const [form, setForm] = useState({ classroomId: child.classroomId, guardianName: child.guardianName ?? '', guardianPhone: child.guardianPhone ?? '', allergies: child.allergies.join(', '), notes: child.notes, authorizedPickup: child.authorizedPickup.join(', ') });
+  const [subsidy, setSubsidy] = useState({ enabled: Boolean(child.subsidy), program: child.subsidy?.program ?? 'Title 20', caseNumber: child.subsidy?.caseNumber ?? '', weeklyRate: dollars(child.subsidy?.weeklyRate ?? 0), weeklyCopay: dollars(child.subsidy?.weeklyCopay ?? 0) });
   return <Modal title={`Edit ${child.firstName}’s profile`} eyebrow="Child profile" onClose={onClose} wide>
     <form className="stacked-form" onSubmit={async event => {
       event.preventDefault();
-      await update.mutateAsync({ childId: child.id, classroomId: form.classroomId, guardianName: form.guardianName, guardianPhone: form.guardianPhone, notes: form.notes, allergies: form.allergies.split(',').map(item => item.trim()).filter(Boolean), authorizedPickup: form.authorizedPickup.split(',').map(item => item.trim()).filter(Boolean) });
+      await update.mutateAsync({
+        childId: child.id, classroomId: form.classroomId, guardianName: form.guardianName, guardianPhone: form.guardianPhone, notes: form.notes,
+        allergies: form.allergies.split(',').map(item => item.trim()).filter(Boolean), authorizedPickup: form.authorizedPickup.split(',').map(item => item.trim()).filter(Boolean),
+        subsidy: subsidy.enabled ? { program: subsidy.program, caseNumber: subsidy.caseNumber, weeklyRate: toCents(subsidy.weeklyRate), weeklyCopay: toCents(subsidy.weeklyCopay) } : null,
+      });
       onClose();
     }}>
       <div className="form-row">
@@ -57,6 +65,23 @@ function EditProfileModal({ data, child, onClose }: { data: DashboardData; child
         <label>Guardian phone<input maxLength={30} value={form.guardianPhone} onChange={event => setForm({ ...form, guardianPhone: event.target.value })}/></label>
       </div>
       <label>Authorized pickup (comma separated)<input value={form.authorizedPickup} onChange={event => setForm({ ...form, authorizedPickup: event.target.value })}/></label>
+      <fieldset className="mini-fieldset"><legend>Subsidy / Title 20 funding</legend>
+        <label className="toggle-chip">
+          <input type="checkbox" checked={subsidy.enabled} onChange={event => setSubsidy({ ...subsidy, enabled: event.target.checked })}/>
+          <span>This family receives subsidized funding</span>
+        </label>
+        {subsidy.enabled ? <>
+          <div className="form-row">
+            <label>Program<input required maxLength={60} value={subsidy.program} onChange={event => setSubsidy({ ...subsidy, program: event.target.value })}/></label>
+            <label>Case # / ID<input maxLength={40} value={subsidy.caseNumber} onChange={event => setSubsidy({ ...subsidy, caseNumber: event.target.value })} placeholder="ODJFS-…"/></label>
+          </div>
+          <div className="form-row">
+            <label>State pays weekly (USD)<input type="number" min="0" step="0.01" required value={subsidy.weeklyRate} onChange={event => setSubsidy({ ...subsidy, weeklyRate: event.target.value })}/></label>
+            <label>Family co-pay weekly (USD)<input type="number" min="0" step="0.01" required value={subsidy.weeklyCopay} onChange={event => setSubsidy({ ...subsidy, weeklyCopay: event.target.value })}/></label>
+          </div>
+          <p className="empty-note">Weekly billing splits this child into a state subsidy invoice and a family co-pay invoice automatically.</p>
+        </> : null}
+      </fieldset>
       <label>Care notes<textarea rows={3} maxLength={400} value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })}/></label>
       <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-primary" disabled={update.isPending}>{update.isPending ? 'Saving…' : 'Save profile'}</Button></div>
     </form>
@@ -109,6 +134,7 @@ function printChildRecord(data: DashboardData, child: Child) {
     rows: [
       ['Guardian', `${child.guardianName ?? '—'} ${child.guardianPhone ? `· ${child.guardianPhone}` : ''}`],
       ['Authorized pickup', child.authorizedPickup.join(', ') || '—'],
+      ['Subsidy funding', child.subsidy ? `${child.subsidy.program} · Case ${child.subsidy.caseNumber || '—'} · State pays ${formatMoney(child.subsidy.weeklyRate)}/wk · Co-pay ${formatMoney(child.subsidy.weeklyCopay)}/wk` : 'None — private pay'],
       ['Allergies', child.allergies.join(', ') || 'None reported'],
       ['Conditions', medical?.conditions || '—'],
       ['Medications', medical?.medications || '—'],
@@ -170,6 +196,7 @@ export function ChildrenTab({ data, openAdd, onAddHandled }: { data: DashboardDa
           <div><small>Guardian</small><b>{selected.guardianName ?? '—'}{selected.guardianPhone ? <span className="detail-sub"><Phone size={11}/> {selected.guardianPhone}</span> : null}</b></div>
           <div><small>Allergies</small><b className={selected.allergies.length ? 'allergy-flag' : ''}>{selected.allergies.join(', ') || 'None noted'}</b></div>
           <div><small>Authorized pickup</small><b>{selected.authorizedPickup.join(' · ')}</b></div>
+          {selected.subsidy ? <div className="full"><small><HandCoins size={11}/> Subsidy funding</small><b><span className="subsidy-pill">{selected.subsidy.program}</span> State pays {formatMoney(selected.subsidy.weeklyRate)}/wk · co-pay {formatMoney(selected.subsidy.weeklyCopay)}/wk{selected.subsidy.caseNumber ? <span className="detail-sub">Case {selected.subsidy.caseNumber}</span> : null}</b></div> : null}
           <div className="full"><small>Care notes</small><p>{selected.notes}</p></div>
         </div>
 

@@ -21,14 +21,18 @@ const childCreateSchema = z.object({
   guardianName: z.string().max(80).optional(), guardianPhone: z.string().max(30).optional(), allergies: z.array(z.string().max(40)).max(12).optional(),
   notes: z.string().max(400).optional(), authorizedPickup: z.array(z.string().max(80)).max(8).optional(),
 });
+const subsidySchema = z.object({ program: z.string().min(1).max(60), caseNumber: z.string().max(40), weeklyRate: z.number().int().min(0).max(10_000_000), weeklyCopay: z.number().int().min(0).max(10_000_000) });
 const childUpdateSchema = z.object({
   firstName: z.string().min(1).max(40).optional(), lastName: z.string().min(1).max(40).optional(), classroomId: z.string().optional(),
   guardianName: z.string().max(80).optional(), guardianPhone: z.string().max(30).optional(), allergies: z.array(z.string().max(40)).max(12).optional(),
   notes: z.string().max(400).optional(), authorizedPickup: z.array(z.string().max(80)).max(8).optional(), medical: medicalSchema.optional(),
+  // null clears the subsidy and returns the child to the classroom rate.
+  subsidy: subsidySchema.nullable().optional(),
 });
 const enrollmentChildSchema = z.object({ name: z.string().min(1).max(80), birthday: z.string().min(4).max(20), classroomId: z.string() });
+const enrollmentGuardianSchema = z.object({ name: z.string().min(1).max(80), relationship: z.string().min(1).max(40), phone: z.string().max(30), email: z.string().max(120).optional(), workAddress: z.string().max(160).optional() });
 const enrollmentCreateSchema = z.object({
-  guardianName: z.string().min(1).max(80), guardianEmail: z.string().email(), guardianPhone: z.string().max(30),
+  homeAddress: z.string().max(160), guardians: z.array(enrollmentGuardianSchema).min(1).max(4),
   children: z.array(enrollmentChildSchema).min(1).max(8), requestedStart: z.string().max(20), notes: z.string().max(400).optional(),
 });
 const enrollmentUpdateSchema = z.object({ status: z.enum(['inquiry', 'toured', 'waitlist', 'approved', 'enrolled', 'declined']).optional(), notes: z.string().max(400).optional() });
@@ -45,7 +49,9 @@ const classroomCreateSchema = z.object({ name: z.string().min(1).max(60), ageRan
 const classroomUpdateSchema = z.object({ name: z.string().min(1).max(60).optional(), ageRange: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100).optional(), ratioLimit: z.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
 const invoiceCreateSchema = z.object({ childId: z.string(), amount: z.number().int().min(1).max(10_000_000), dueDate: z.string().min(8).max(10), description: z.string().min(1).max(120) });
 const timeEntrySchema = z.object({ userId: z.string(), clockIn: z.string().datetime({ offset: true }), clockOut: z.string().datetime({ offset: true }) }).refine(body => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: 'Clock-out must be after clock-in.' });
-const recordPaymentSchema = z.object({ method: z.string().min(1).max(60) });
+// Optional amount adjusts the invoice to what was actually received (state
+// subsidy checks rarely match to the cent); reference stores the payment # / ID.
+const recordPaymentSchema = z.object({ method: z.string().min(1).max(60), reference: z.string().max(60).optional(), amount: z.number().int().min(1).max(10_000_000).optional() });
 const inspectionCreateSchema = z.object({ date: z.string().min(8).max(10), type: z.enum(['annual', 'renewal', 'monitoring', 'follow_up', 'complaint']), inspector: z.string().min(1).max(80), status: z.enum(['scheduled', 'passed', 'findings', 'failed']), findings: z.number().int().min(0).max(200), notes: z.string().max(500) });
 const inspectionUpdateSchema = inspectionCreateSchema.partial();
 const complaintCreateSchema = z.object({ receivedOn: z.string().min(8).max(10), source: z.enum(['parent', 'staff', 'anonymous', 'state']), summary: z.string().min(1).max(500) });
@@ -79,23 +85,33 @@ function syncTodayAttendanceLog(child: Child) {
   if (index >= 0) log[index] = entry; else log.push(entry);
 }
 
-// Generates this week's tuition invoice for every enrolled child from their
-// classroom's saved weekly rate. Idempotent: children already invoiced for the
-// week are skipped, so it can run on demand or lazily on every dashboard load.
+// Generates this week's tuition invoices for every enrolled child. Subsidized
+// families (Title 20) split into the state's weekly rate plus the family
+// co-pay; everyone else is billed their classroom's weekly rate. Idempotent:
+// charges already invoiced for the week are skipped, so it can run on demand
+// or lazily on every dashboard load.
 function runWeeklyBilling(centerId: string): { week: string; created: Invoice[] } {
   const data = store();
   const week = weekMondayOf();
+  const weekLabel = new Date(`${week}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   const dueDate = new Date(`${week}T12:00:00`);
   dueDate.setDate(dueDate.getDate() + 4);
   const created: Invoice[] = [];
   for (const child of data.children.filter(item => item.centerId === centerId)) {
     const room = data.classrooms.find(item => item.id === child.classroomId);
-    if (!room || room.rates.weeklyTuition <= 0) continue;
-    const description = `Weekly tuition — ${room.name} (week of ${new Date(`${week}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`;
-    if (data.invoices.some(invoice => invoice.childId === child.id && invoice.description === description)) continue;
-    const invoice: Invoice = { id: uid('invoice'), centerId, guardianId: child.guardianIds[0] ?? '', childId: child.id, amount: room.rates.weeklyTuition, dueDate: dueDate.toISOString().slice(0, 10), status: 'due', description };
-    data.invoices.push(invoice);
-    created.push(invoice);
+    if (!room) continue;
+    const charges = child.subsidy
+      ? [
+          { amount: child.subsidy.weeklyRate, description: `Weekly tuition (${child.subsidy.program}) — ${room.name} (week of ${weekLabel})` },
+          { amount: child.subsidy.weeklyCopay, description: `Weekly co-pay — ${room.name} (week of ${weekLabel})` },
+        ]
+      : [{ amount: room.rates.weeklyTuition, description: `Weekly tuition — ${room.name} (week of ${weekLabel})` }];
+    for (const charge of charges) {
+      if (charge.amount <= 0 || data.invoices.some(invoice => invoice.childId === child.id && invoice.description === charge.description)) continue;
+      const invoice: Invoice = { id: uid('invoice'), centerId, guardianId: child.guardianIds[0] ?? '', childId: child.id, amount: charge.amount, dueDate: dueDate.toISOString().slice(0, 10), status: 'due', description: charge.description };
+      data.invoices.push(invoice);
+      created.push(invoice);
+    }
   }
   return { week, created };
 }
@@ -259,6 +275,8 @@ export function createApp(broadcast: Broadcast = () => undefined) {
     invoice.status = 'paid';
     invoice.paidAt = new Date().toISOString();
     invoice.method = body.method;
+    if (body.amount !== undefined) invoice.amount = body.amount;
+    if (body.reference) invoice.reference = body.reference;
     broadcast('invoice:updated', invoice);
     return res.json(invoice);
   });
@@ -292,7 +310,9 @@ export function createApp(broadcast: Broadcast = () => undefined) {
     const child = store().children.find(item => item.id === req.params.childId && item.centerId === req.user!.centerId);
     if (!child || (req.user!.role === 'teacher' && !req.user!.classroomIds.includes(child.classroomId))) return res.status(404).json({ error: 'not_found', message: 'Child not found in your classroom.' });
     if (body.classroomId && !store().classrooms.some(room => room.id === body.classroomId && room.centerId === req.user!.centerId)) return res.status(404).json({ error: 'not_found', message: 'Classroom not found.' });
-    Object.assign(child, body);
+    const { subsidy, ...rest } = body;
+    Object.assign(child, rest);
+    if (subsidy !== undefined) child.subsidy = subsidy ?? undefined;
     broadcast('data:updated', { type: 'child', id: child.id });
     return res.json(child);
   });
@@ -320,6 +340,19 @@ export function createApp(broadcast: Broadcast = () => undefined) {
     return res.status(201).json(application);
   });
 
+  // Another guardian — dad, grandma, a second household — joins the same family file.
+  app.post('/api/enrollments/:enrollmentId/guardians', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const body = parseBody(enrollmentGuardianSchema, req.body, res);
+    if (!body) return;
+    const application = store().enrollments.find(item => item.id === req.params.enrollmentId && item.centerId === req.user!.centerId);
+    if (!application) return res.status(404).json({ error: 'not_found', message: 'Application not found.' });
+    if (application.status === 'enrolled' || application.status === 'declined') return res.status(409).json({ error: 'conflict', message: 'This application is closed — start a new one for this family.' });
+    if (application.guardians.length >= 4) return res.status(409).json({ error: 'conflict', message: 'This family file already has four guardians.' });
+    application.guardians.push(body);
+    broadcast('data:updated', { type: 'enrollment', id: application.id });
+    return res.status(201).json(application);
+  });
+
   app.patch('/api/enrollments/:enrollmentId', authenticate, allow('admin'), (req: AuthRequest, res) => {
     const body = parseBody(enrollmentUpdateSchema, req.body, res);
     if (!body) return;
@@ -332,14 +365,15 @@ export function createApp(broadcast: Broadcast = () => undefined) {
       // application, each in their requested room, billed their room's
       // registration fee, and all sharing the same guardian file.
       if (body.status === 'enrolled') {
+        const primary = application.guardians[0]!;
         for (const enrollee of application.children) {
           const [firstName, ...rest] = enrollee.name.split(' ');
           const child: Child = {
             id: uid('child'), centerId: req.user!.centerId, classroomId: enrollee.classroomId, guardianIds: [],
             firstName: firstName || enrollee.name, lastName: rest.join(' ') || '—', birthday: enrollee.birthday, avatar: 'mint',
             allergies: [], notes: 'Newly enrolled — welcome packet in progress.', attendanceStatus: 'expected',
-            authorizedPickup: [application.guardianName], enrolledOn: today(), guardianName: application.guardianName, guardianPhone: application.guardianPhone,
-            medical: { physician: '', physicianPhone: '', conditions: 'None reported', medications: 'None', lastPhysical: '', immunizations: [], emergencyContacts: [{ name: application.guardianName, relation: 'Parent', phone: application.guardianPhone }] },
+            authorizedPickup: application.guardians.map(guardian => guardian.name), enrolledOn: today(), guardianName: primary.name, guardianPhone: primary.phone,
+            medical: { physician: '', physicianPhone: '', conditions: 'None reported', medications: 'None', lastPhysical: '', immunizations: [], emergencyContacts: application.guardians.map(guardian => ({ name: guardian.name, relation: guardian.relationship, phone: guardian.phone })) },
           };
           store().children.push(child);
           const room = store().classrooms.find(item => item.id === enrollee.classroomId);

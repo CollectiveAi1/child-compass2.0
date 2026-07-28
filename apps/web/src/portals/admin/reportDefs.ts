@@ -1,5 +1,5 @@
 import type { DashboardData } from '@compass/shared';
-import { childAge, formatMinutes, formatMoney, timeEntryMinutes, weekMondayOf } from '@compass/shared';
+import { childAge, formatMinutes, formatMoney, primaryGuardian, timeEntryMinutes, weekMondayOf } from '@compass/shared';
 import type { ReportTable } from '../../lib/reports';
 import { attendanceWeek, fmtDate, fmtTime, roomName } from './common';
 
@@ -37,8 +37,8 @@ export function weeklyAttendanceReport(data: DashboardData): ReportTable {
 export function rosterReport(data: DashboardData): ReportTable {
   return {
     title: 'Child Roster', subtitle: `${data.children.length} enrolled children`,
-    columns: ['Child', 'Age', 'Birthday', 'Classroom', 'Guardian', 'Guardian phone', 'Enrolled'],
-    rows: data.children.map(child => [`${child.firstName} ${child.lastName}`, childAge(child.birthday), fmtDate(child.birthday), roomName(data, child.classroomId), child.guardianName ?? '—', child.guardianPhone ?? '—', child.enrolledOn ? fmtDate(child.enrolledOn) : '—']),
+    columns: ['Child', 'Age', 'Birthday', 'Classroom', 'Guardian', 'Guardian phone', 'Subsidy', 'Enrolled'],
+    rows: data.children.map(child => [`${child.firstName} ${child.lastName}`, childAge(child.birthday), fmtDate(child.birthday), roomName(data, child.classroomId), child.guardianName ?? '—', child.guardianPhone ?? '—', child.subsidy ? `${child.subsidy.program} · ${formatMoney(child.subsidy.weeklyRate)}/wk + ${formatMoney(child.subsidy.weeklyCopay)} co-pay` : '—', child.enrolledOn ? fmtDate(child.enrolledOn) : '—']),
   };
 }
 
@@ -59,12 +59,16 @@ export function medicalReport(data: DashboardData): ReportTable {
 export function enrollmentReport(data: DashboardData): ReportTable {
   const totalChildren = data.enrollments.reduce((sum, application) => sum + application.children.length, 0);
   return {
-    title: 'Enrollment Applications', subtitle: `${data.enrollments.length} family applications · ${totalChildren} children`,
-    columns: ['Family / Guardian', 'Child', 'Birthday', 'Requested room', 'Email', 'Phone', 'Requested start', 'Status', 'Notes'],
-    rows: data.enrollments.flatMap(application => application.children.map((child, index) => [
-      index === 0 ? application.guardianName : `— ${application.guardianName} family`, child.name, fmtDate(child.birthday), roomName(data, child.classroomId),
-      application.guardianEmail, application.guardianPhone, fmtDate(application.requestedStart), application.status, index === 0 ? application.notes : '',
-    ])),
+    title: 'Enrollment Corner — Family Applications', subtitle: `${data.enrollments.length} family applications · ${totalChildren} children`,
+    columns: ['Family', 'Child', 'Birthday', 'Requested room', 'Guardians (relationship · phone · work)', 'Home address', 'Requested start', 'Status', 'Notes'],
+    rows: data.enrollments.flatMap(application => {
+      const primary = primaryGuardian(application);
+      const guardians = application.guardians.map(guardian => `${guardian.name} (${guardian.relationship}) · ${guardian.phone}${guardian.workAddress ? ` · Work: ${guardian.workAddress}` : ''}`).join('; ');
+      return application.children.map((child, index) => [
+        index === 0 ? primary.name : `— ${primary.name} family`, child.name, fmtDate(child.birthday), roomName(data, child.classroomId),
+        index === 0 ? guardians : '', index === 0 ? application.homeAddress : '', fmtDate(application.requestedStart), application.status, index === 0 ? application.notes : '',
+      ]);
+    }),
   };
 }
 
@@ -81,10 +85,10 @@ export function financialReport(data: DashboardData): ReportTable {
   const outstanding = data.invoices.filter(invoice => invoice.status !== 'paid').reduce((sum, invoice) => sum + invoice.amount, 0);
   return {
     title: 'Financial Report — Tuition & Fees', subtitle: `Collected ${formatMoney(collected)} · Outstanding ${formatMoney(outstanding)}`,
-    columns: ['Invoice', 'Child', 'Guardian', 'Description', 'Due date', 'Amount', 'Status', 'Paid', 'Method'],
+    columns: ['Invoice', 'Child', 'Guardian', 'Description', 'Due date', 'Amount', 'Status', 'Paid', 'Method', 'Reference #'],
     rows: data.invoices.map(invoice => {
       const child = data.children.find(item => item.id === invoice.childId);
-      return [invoice.id, child ? `${child.firstName} ${child.lastName}` : '—', child?.guardianName ?? '—', invoice.description, fmtDate(invoice.dueDate), formatMoney(invoice.amount), invoice.status, invoice.paidAt ? fmtDate(invoice.paidAt) : '—', invoice.method ?? '—'];
+      return [invoice.id, child ? `${child.firstName} ${child.lastName}` : '—', child?.guardianName ?? '—', invoice.description, fmtDate(invoice.dueDate), formatMoney(invoice.amount), invoice.status, invoice.paidAt ? fmtDate(invoice.paidAt) : '—', invoice.method ?? '—', invoice.reference ?? '—'];
     }),
   };
 }

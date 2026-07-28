@@ -151,6 +151,8 @@ describe('Child Care Compass API', () => {
     const bells = after.children.filter((child: { lastName: string }) => child.lastName === 'Bell');
     expect(bells).toHaveLength(3);
     expect(new Set(bells.map((child: { guardianName: string }) => child.guardianName))).toEqual(new Set(['Jamie Bell']));
+    // Every guardian on the family file is authorized for pickup.
+    expect(bells[0].authorizedPickup).toEqual(['Jamie Bell', 'Marcus Bell']);
     // Each enrolled sibling is billed their room's registration fee.
     const registrations = after.invoices.filter((invoice: { childId: string; description: string }) => bells.some((child: { id: string }) => child.id === invoice.childId) && invoice.description.startsWith('Registration fee'));
     expect(registrations).toHaveLength(3);
@@ -172,6 +174,55 @@ describe('Child Care Compass API', () => {
     expect(response.status).toBe(200);
     expect(response.body.status).toBe('paid');
     expect(response.body.method).toBe('Check');
+  });
+
+  it('applies a state subsidy payment with a reference # and adjusts to the amount received', async () => {
+    const { app } = createApp();
+    const token = await login(app, 'admin@compass.demo');
+    const response = await request(app)
+      .post('/api/invoices/invoice-7/record-payment')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ method: 'State subsidy (Title 20)', reference: 'ODJFS-PMT-90417', amount: 9500 });
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe('paid');
+    expect(response.body.method).toBe('State subsidy (Title 20)');
+    expect(response.body.reference).toBe('ODJFS-PMT-90417');
+    expect(response.body.amount).toBe(9500);
+  });
+
+  it('keeps guardians on the Enrollment Corner family file and appends new ones', async () => {
+    const { app } = createApp();
+    const token = await login(app, 'admin@compass.demo');
+    const created = await request(app)
+      .post('/api/enrollments')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        homeAddress: '12 Orchard Way, Columbus, OH 43214',
+        guardians: [
+          { name: 'Dana Reyes', relationship: 'Mother', phone: '(614) 555-0442', email: 'dana.reyes@example.com', workAddress: 'Nationwide Plaza, 1 W Nationwide Blvd' },
+          { name: 'Luis Reyes', relationship: 'Father', phone: '(614) 555-0443' },
+        ],
+        children: [{ name: 'Iris Reyes', birthday: '2023-10-30', classroomId: 'room-sunbeams' }],
+        requestedStart: '2026-09-01',
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.guardians).toHaveLength(2);
+    expect(created.body.homeAddress).toBe('12 Orchard Way, Columbus, OH 43214');
+
+    const appended = await request(app)
+      .post(`/api/enrollments/${created.body.id}/guardians`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Rosa Reyes', relationship: 'Grandmother', phone: '(614) 555-0444' });
+    expect(appended.status).toBe(201);
+    expect(appended.body.guardians).toHaveLength(3);
+
+    // A closed file accepts no new guardians.
+    await request(app).patch('/api/enrollments/enrollment-1').set('Authorization', `Bearer ${token}`).send({ status: 'enrolled' });
+    const closed = await request(app)
+      .post('/api/enrollments/enrollment-1/guardians')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Late Guardian', relationship: 'Aunt', phone: '(614) 555-0000' });
+    expect(closed.status).toBe(409);
   });
 
   it('lets teachers upload and download documents but keeps parents out', async () => {
@@ -295,20 +346,51 @@ describe('Child Care Compass API', () => {
     expect(denied.status).toBe(403);
   });
 
-  it('generates recurring weekly tuition invoices idempotently from classroom rates', async () => {
+  it('generates recurring weekly tuition invoices idempotently, splitting subsidy families into state + co-pay', async () => {
     const { app } = createApp();
     const token = await login(app, 'admin@compass.demo');
     const before = (await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`)).body.invoices.length;
     const first = await request(app).post('/api/billing/run-weekly').set('Authorization', `Bearer ${token}`).send({});
     expect(first.status).toBe(200);
-    expect(first.body.created).toBe(18);
+    // 16 private-pay children + 2 invoices for Zoe (Title 20 rate + co-pay) + 1 for Ezra (co-pay is $0).
+    expect(first.body.created).toBe(19);
     const second = await request(app).post('/api/billing/run-weekly').set('Authorization', `Bearer ${token}`).send({});
     expect(second.body.created).toBe(0);
     const dashboard = await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`);
-    expect(dashboard.body.invoices.length).toBe(before + 18);
+    expect(dashboard.body.invoices.length).toBe(before + 19);
     const weekly = dashboard.body.invoices.find((invoice: { childId: string; description: string }) => invoice.childId === 'child-1' && invoice.description.startsWith('Weekly tuition'));
     expect(weekly.amount).toBe(31000);
     expect(weekly.description).toContain('Sunbeam Studio');
+    // Zoe Davis is on Title 20: the state's invoice carries her subsidy rate and
+    // the family's co-pay bills separately, replacing the classroom rate.
+    const zoeInvoices = dashboard.body.invoices.filter((invoice: { childId: string; description: string }) => invoice.childId === 'child-6' && invoice.description.includes('week of'));
+    expect(zoeInvoices).toHaveLength(2);
+    expect(zoeInvoices.find((invoice: { description: string }) => invoice.description.includes('(Title 20)')).amount).toBe(26800);
+    expect(zoeInvoices.find((invoice: { description: string }) => invoice.description.startsWith('Weekly co-pay')).amount).toBe(2500);
+    const ezra = dashboard.body.invoices.filter((invoice: { childId: string; description: string }) => invoice.childId === 'child-10' && invoice.description.includes('week of'));
+    expect(ezra).toHaveLength(1);
+    expect(ezra[0].amount).toBe(24100);
+  });
+
+  it('stores a Title 20 subsidy on a child and clearing it restores the classroom rate', async () => {
+    const { app } = createApp();
+    const token = await login(app, 'admin@compass.demo');
+    const updated = await request(app)
+      .patch('/api/children/child-3')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ subsidy: { program: 'Title 20', caseNumber: 'ODJFS-2041-777', weeklyRate: 25000, weeklyCopay: 3000 } });
+    expect(updated.status).toBe(200);
+    expect(updated.body.subsidy.weeklyRate).toBe(25000);
+    await request(app).post('/api/billing/run-weekly').set('Authorization', `Bearer ${token}`).send({});
+    const dashboard = await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`);
+    const weekly = dashboard.body.invoices.filter((invoice: { childId: string; description: string }) => invoice.childId === 'child-3' && invoice.description.includes('week of'));
+    expect(weekly.map((invoice: { amount: number }) => invoice.amount).sort()).toEqual([25000, 3000].sort());
+    const cleared = await request(app)
+      .patch('/api/children/child-3')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ subsidy: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.subsidy).toBeUndefined();
   });
 
   it('runs weekly billing lazily when auto-billing is on and bills registration on enrollment', async () => {

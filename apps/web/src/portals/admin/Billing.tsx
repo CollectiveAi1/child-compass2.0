@@ -65,7 +65,7 @@ function ClassroomModal({ room, onClose }: { room?: Classroom; onClose: () => vo
 function NewInvoiceModal({ data, onClose }: { data: DashboardData; onClose: () => void }) {
   const createInvoice = useCreateInvoice();
   const [childId, setChildId] = useState(data.children[0]?.id ?? '');
-  const [feeType, setFeeType] = useState<'weeklyTuition' | 'registrationFee' | 'lateFee' | 'miscFee' | 'custom'>('weeklyTuition');
+  const [feeType, setFeeType] = useState<'weeklyTuition' | 'registrationFee' | 'lateFee' | 'miscFee' | 'subsidyRate' | 'subsidyCopay' | 'custom'>('weeklyTuition');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [dueDate, setDueDate] = useState(todayIso());
@@ -76,10 +76,16 @@ function NewInvoiceModal({ data, onClose }: { data: DashboardData; onClose: () =
 
   useEffect(() => {
     if (!room || feeType === 'custom' || touched) return;
+    if (feeType === 'subsidyRate' || feeType === 'subsidyCopay') {
+      if (!child?.subsidy) return;
+      setDescription(feeType === 'subsidyRate' ? `Weekly tuition (${child.subsidy.program}) — ${room.name}` : `Weekly co-pay — ${room.name}`);
+      setAmount(dollars(feeType === 'subsidyRate' ? child.subsidy.weeklyRate : child.subsidy.weeklyCopay));
+      return;
+    }
     const labels = { weeklyTuition: `Weekly tuition — ${room.name}`, registrationFee: `Registration fee — ${room.name}`, lateFee: 'Late pickup fee', miscFee: 'Miscellaneous fee' } as const;
     setDescription(labels[feeType]);
     setAmount(dollars(room.rates[feeType]));
-  }, [room, feeType, touched]);
+  }, [room, child, feeType, touched]);
 
   return <Modal title="New invoice" eyebrow="Family billing" onClose={onClose}>
     <form className="stacked-form" onSubmit={async event => {
@@ -88,9 +94,17 @@ function NewInvoiceModal({ data, onClose }: { data: DashboardData; onClose: () =
       onClose();
     }}>
       <div className="form-row">
-        <label>Child<select value={childId} onChange={event => { setChildId(event.target.value); setTouched(false); }}>{data.children.map(item => <option key={item.id} value={item.id}>{item.firstName} {item.lastName} · {roomName(data, item.classroomId)}</option>)}</select></label>
+        <label>Child<select value={childId} onChange={event => {
+          setChildId(event.target.value); setTouched(false);
+          const next = data.children.find(item => item.id === event.target.value);
+          if (!next?.subsidy && (feeType === 'subsidyRate' || feeType === 'subsidyCopay')) setFeeType('weeklyTuition');
+        }}>{data.children.map(item => <option key={item.id} value={item.id}>{item.firstName} {item.lastName} · {roomName(data, item.classroomId)}</option>)}</select></label>
         <label>Fee type<select value={feeType} onChange={event => { setFeeType(event.target.value as 'custom'); setTouched(false); }}>
           <option value="weeklyTuition">Weekly tuition (from classroom rate)</option>
+          {child?.subsidy ? <>
+            <option value="subsidyRate">Weekly subsidy rate ({child.subsidy.program})</option>
+            <option value="subsidyCopay">Weekly family co-pay</option>
+          </> : null}
           <option value="registrationFee">Registration fee (from classroom rate)</option>
           <option value="lateFee">Late fee (from classroom rate)</option>
           <option value="miscFee">Miscellaneous fee (from classroom rate)</option>
@@ -109,14 +123,26 @@ function NewInvoiceModal({ data, onClose }: { data: DashboardData; onClose: () =
 
 function RecordPaymentModal({ invoice, childName, onClose }: { invoice: Invoice; childName: string; onClose: () => void }) {
   const record = useRecordPayment();
-  const [method, setMethod] = useState('Card on file');
+  // Subsidy invoices default straight to the state-funds method.
+  const [method, setMethod] = useState(/\(title 20\)|subsidy/i.test(invoice.description) ? 'State subsidy (Title 20)' : 'Card on file');
+  const [reference, setReference] = useState('');
+  const [amount, setAmount] = useState(dollars(invoice.amount));
   return <Modal title="Record payment" eyebrow={childName} onClose={onClose}>
-    <form className="stacked-form" onSubmit={async event => { event.preventDefault(); await record.mutateAsync({ invoiceId: invoice.id, method }); onClose(); }}>
+    <form className="stacked-form" onSubmit={async event => {
+      event.preventDefault();
+      await record.mutateAsync({ invoiceId: invoice.id, method, reference: reference.trim() || undefined, amount: cents(amount) });
+      onClose();
+    }}>
       <div className="payment-summary"><p>{invoice.description}</p><h2>{formatMoney(invoice.amount)}</h2><small>Due {fmtShortDate(invoice.dueDate)}</small></div>
-      <label>Payment method<select value={method} onChange={event => setMethod(event.target.value)}>
-        <option>Card on file</option><option>ACH transfer</option><option>Check</option><option>Cash</option><option>Subsidy / voucher</option>
-      </select></label>
-      <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-teal" disabled={record.isPending}>{record.isPending ? 'Recording…' : 'Mark as paid'}</Button></div>
+      <div className="form-row">
+        <label>Amount received (USD)<input type="number" min="0.01" step="0.01" required value={amount} onChange={event => setAmount(event.target.value)}/></label>
+        <label>Payment method<select value={method} onChange={event => setMethod(event.target.value)}>
+          <option>Card on file</option><option>ACH transfer</option><option>Check</option><option>Cash</option><option>State subsidy (Title 20)</option>
+        </select></label>
+      </div>
+      <label>Payment # / reference ID (optional)<input maxLength={60} value={reference} onChange={event => setReference(event.target.value)} placeholder="e.g. ODJFS remittance or check number"/></label>
+      <p className="empty-note">If the state paid a different amount, enter what was actually received — the invoice adjusts to match, and the reference # ties it back to the remittance.</p>
+      <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-teal" disabled={record.isPending || !Number(amount)}>{record.isPending ? 'Recording…' : 'Mark as paid'}</Button></div>
     </form>
   </Modal>;
 }
@@ -144,7 +170,8 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
   const week = weekMondayOf();
   const weekLabel = new Date(`${week}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const billedThisWeek = data.children.filter(child => data.invoices.some(invoice => invoice.childId === child.id && invoice.description.startsWith('Weekly tuition') && invoice.description.includes(`week of ${weekLabel}`))).length;
-  const weeklyTotal = data.children.reduce((sum, child) => sum + (data.classrooms.find(room => room.id === child.classroomId)?.rates.weeklyTuition ?? 0), 0);
+  const weeklyTotal = data.children.reduce((sum, child) => sum + (child.subsidy ? child.subsidy.weeklyRate + child.subsidy.weeklyCopay : (data.classrooms.find(room => room.id === child.classroomId)?.rates.weeklyTuition ?? 0)), 0);
+  const subsidized = data.children.flatMap(child => child.subsidy ? [{ child, subsidy: child.subsidy }] : []);
 
   return <>
     <SectionHead title="Billing & Payments" subtitle="Tuition rates by classroom, recurring weekly billing, and family accounts.">
@@ -194,6 +221,27 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
       <p className="empty-note">{lastRun !== null ? `${lastRun} new ${lastRun === 1 ? 'invoice' : 'invoices'} generated just now. ` : ''}{data.center.autoWeeklyBilling ? 'Auto-billing is on — each week’s tuition invoices appear on their own and land in every family’s account.' : 'Auto-billing is off — use the button to generate the current week whenever you’re ready.'}</p>
     </article>
 
+    {subsidized.length ? <article className="panel table-panel">
+      <header>
+        <div><h2><HandCoins size={18} className="head-icon"/> Subsidy families (Title 20)</h2><p>The state pays these families’ tuition weekly — weekly billing splits each child into a state invoice plus the family co-pay.</p></div>
+        <span className="muted-count">{subsidized.length} {subsidized.length === 1 ? 'child' : 'children'}</span>
+      </header>
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead><tr><th>Child</th><th>Classroom</th><th>Program</th><th>Case # / ID</th><th>State pays / week</th><th>Family co-pay / week</th></tr></thead>
+          <tbody>{subsidized.map(({ child, subsidy }) => <tr key={child.id}>
+            <td><span className="cell-person"><Avatar label={`${child.firstName} ${child.lastName}`} tone={child.avatar} size="sm"/><b>{child.firstName} {child.lastName}</b></span></td>
+            <td>{roomName(data, child.classroomId)}</td>
+            <td><span className="subsidy-pill">{subsidy.program}</span></td>
+            <td>{subsidy.caseNumber || '—'}</td>
+            <td><strong>{formatMoney(subsidy.weeklyRate)}</strong></td>
+            <td>{formatMoney(subsidy.weeklyCopay)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <p className="empty-note">Set a family’s subsidy rate and co-pay from the child’s profile: Children tab → Edit → Subsidy / Title 20 funding. When the state payment arrives, use “Record payment” and enter the payment # to reconcile it.</p>
+    </article> : null}
+
     <article className="panel table-panel">
       <header><h2>Family invoices</h2><span className="muted-count">{data.invoices.length} invoices</span></header>
       <div className="table-scroll">
@@ -205,7 +253,7 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
             <td>{fmtShortDate(invoice.dueDate)}</td>
             <td><strong>{formatMoney(invoice.amount)}</strong></td>
             <td><span className={`invoice-status ${invoice.status}`}>{invoice.status}</span></td>
-            <td>{invoice.method ?? '—'}</td>
+            <td>{invoice.method ?? '—'}{invoice.reference ? <small className="ref-note">Ref {invoice.reference}</small> : null}</td>
             <td>{invoice.status !== 'paid' ? <Button className="button-teal button-compact" onClick={() => setRecording(invoice)}><HandCoins size={14}/> Record payment</Button> : <span className="muted-count">Settled</span>}</td>
           </tr>; })}</tbody>
         </table>

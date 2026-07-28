@@ -140,6 +140,9 @@ function seed(): DemoStore {
       enrolledOn: ahead(-(6 + index * 21)),
       guardianName: guardianNames[index],
       guardianPhone: `(614) 555-02${(10 + index).toString()}`,
+      // Two Title 20 families: the state pays their weekly rate, one owes a co-pay.
+      subsidy: index === 5 ? { program: 'Title 20', caseNumber: 'ODJFS-2041-336', weeklyRate: 26800, weeklyCopay: 2500 }
+        : index === 9 ? { program: 'Title 20', caseNumber: 'ODJFS-2041-518', weeklyRate: 24100, weeklyCopay: 0 } : undefined,
       medical: medicalFor(index, allergies),
     };
   });
@@ -164,6 +167,8 @@ function seed(): DemoStore {
     { id: 'invoice-3', centerId: center.id, guardianId: 'user-parent-2', childId: 'child-2', amount: 124000, dueDate: ahead(-2), status: 'overdue', description: 'July tuition' },
     { id: 'invoice-4', centerId: center.id, guardianId: 'user-parent-2', childId: 'child-2', amount: 119500, dueDate: ahead(-27), status: 'paid', description: 'June tuition', paidAt: ago(38_500), method: 'ACH transfer' },
     { id: 'invoice-5', centerId: center.id, guardianId: 'user-parent', childId: 'child-1', amount: 4500, dueDate: ahead(9), status: 'due', description: 'Field trip fee — Zoo Adventure' },
+    { id: 'invoice-6', centerId: center.id, guardianId: '', childId: 'child-6', amount: 107200, dueDate: ahead(-6), status: 'paid', description: 'July tuition (Title 20 subsidy) — Zoe Davis', paidAt: ago(7_000), method: 'State subsidy (Title 20)', reference: 'ODJFS-PMT-118274' },
+    { id: 'invoice-7', centerId: center.id, guardianId: '', childId: 'child-6', amount: 10000, dueDate: ahead(3), status: 'due', description: 'July co-pay — Davis family' },
   ];
   const curriculum: Curriculum[] = [
     { id: 'curriculum-1', centerId: center.id, classroomId: 'room-sunbeams', date: today(), theme: 'Little Garden, Big Ideas', goal: 'Notice patterns in nature and practice describing discoveries with words, colors, and numbers.', materials: ['Magnifying glasses', 'Leaf trays', 'Washable paint', 'Garden picture cards'], schedule: [
@@ -185,10 +190,15 @@ function seed(): DemoStore {
     ] },
   ];
   const enrollments: EnrollmentApplication[] = [
-    { id: 'enrollment-1', centerId: center.id, guardianName: 'Jamie Bell', guardianEmail: 'jamie.bell@example.com', guardianPhone: '(614) 555-0301', children: [{ name: 'Harper Bell', birthday: '2023-04-11', classroomId: 'room-sunbeams' }, { name: 'Hazel Bell', birthday: '2025-02-08', classroomId: 'room-nest' }], requestedStart: ahead(21), status: 'approved', notes: 'Tour completed. Both girls start together — paperwork returned, ready to enroll.', submittedAt: ago(12_000) },
-    { id: 'enrollment-2', centerId: center.id, guardianName: 'Ana Cruz', guardianEmail: 'ana.cruz@example.com', guardianPhone: '(614) 555-0302', children: [{ name: 'Mateo Cruz', birthday: '2021-12-02', classroomId: 'room-meadow' }], requestedStart: ahead(35), status: 'toured', notes: 'Family visited Tuesday. Comparing two centers.', submittedAt: ago(20_500) },
-    { id: 'enrollment-3', centerId: center.id, guardianName: 'Morgan James', guardianEmail: 'morgan.james@example.com', guardianPhone: '(614) 555-0303', children: [{ name: 'Willow James', birthday: '2024-09-27', classroomId: 'room-nest' }], requestedStart: ahead(14), status: 'waitlist', notes: 'Infant room at ratio — first on waitlist.', submittedAt: ago(30_000) },
-    { id: 'enrollment-4', centerId: center.id, guardianName: 'Casey OConnor', guardianEmail: 'casey.oconnor@example.com', guardianPhone: '(614) 555-0304', children: [{ name: 'Finn OConnor', birthday: '2022-07-19', classroomId: 'room-meadow' }], requestedStart: ahead(45), status: 'inquiry', notes: 'Found us through the parent fair. Wants a tour next week.', submittedAt: ago(3_100) },
+    { id: 'enrollment-1', centerId: center.id, homeAddress: '2214 Juniper Ave, Columbus, OH 43209',
+      guardians: [
+        { name: 'Jamie Bell', relationship: 'Mother', phone: '(614) 555-0301', email: 'jamie.bell@example.com', workAddress: 'Riverside Methodist Hospital, 3535 Olentangy River Rd' },
+        { name: 'Marcus Bell', relationship: 'Father', phone: '(614) 555-0311', email: 'marcus.bell@example.com', workAddress: 'Huntington Center, 41 S High St' },
+      ],
+      children: [{ name: 'Harper Bell', birthday: '2023-04-11', classroomId: 'room-sunbeams' }, { name: 'Hazel Bell', birthday: '2025-02-08', classroomId: 'room-nest' }], requestedStart: ahead(21), status: 'approved', notes: 'Tour completed. Both girls start together — paperwork returned, ready to enroll.', submittedAt: ago(12_000) },
+    { id: 'enrollment-2', centerId: center.id, homeAddress: '98 Larkspur Ct, Gahanna, OH 43230', guardians: [{ name: 'Ana Cruz', relationship: 'Mother', phone: '(614) 555-0302', email: 'ana.cruz@example.com', workAddress: 'Easton Town Center, 160 Easton Town Ctr' }], children: [{ name: 'Mateo Cruz', birthday: '2021-12-02', classroomId: 'room-meadow' }], requestedStart: ahead(35), status: 'toured', notes: 'Family visited Tuesday. Comparing two centers.', submittedAt: ago(20_500) },
+    { id: 'enrollment-3', centerId: center.id, homeAddress: '511 Bristol Rd, Westerville, OH 43081', guardians: [{ name: 'Morgan James', relationship: 'Parent', phone: '(614) 555-0303', email: 'morgan.james@example.com' }], children: [{ name: 'Willow James', birthday: '2024-09-27', classroomId: 'room-nest' }], requestedStart: ahead(14), status: 'waitlist', notes: 'Infant room at ratio — first on waitlist.', submittedAt: ago(30_000) },
+    { id: 'enrollment-4', centerId: center.id, homeAddress: '77 Sycamore St, Columbus, OH 43206', guardians: [{ name: 'Casey OConnor', relationship: 'Father', phone: '(614) 555-0304', email: 'casey.oconnor@example.com', workAddress: 'OSU Wexner Medical Center, 410 W 10th Ave' }], children: [{ name: 'Finn OConnor', birthday: '2022-07-19', classroomId: 'room-meadow' }], requestedStart: ahead(45), status: 'inquiry', notes: 'Found us through the parent fair. Wants a tour next week.', submittedAt: ago(3_100) },
   ];
   const events: CenterEvent[] = [
     { id: 'event-1', centerId: center.id, title: 'Field Trip — Zoo Adventure', date: ahead(6), time: '9:00 AM – 1:00 PM', detail: 'Meadow Makers visit the Columbus Zoo.', attendees: 28 },
