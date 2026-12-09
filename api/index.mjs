@@ -364,6 +364,104 @@ function allow(...roles) {
   };
 }
 
+// apps/api/src/thinkific.ts
+var API_BASE = "https://api.thinkific.com/api/public/v1";
+var CACHE_MS = 5 * 6e4;
+var PAGE_SIZE = 50;
+var MAX_PAGES = 10;
+var REQUEST_TIMEOUT_MS = 8e3;
+function readConfig(env) {
+  const apiKey = env.THINKIFIC_API_KEY?.trim();
+  const subdomain = env.THINKIFIC_SUBDOMAIN?.trim().toLowerCase();
+  if (!apiKey || !subdomain || !/^[a-z0-9][a-z0-9-]*$/.test(subdomain)) return null;
+  const custom = env.THINKIFIC_STORE_URL?.trim().replace(/\/+$/, "");
+  const storeUrl = custom && /^https:\/\/[^\s/]+$/i.test(custom) ? custom : `https://${subdomain}.thinkific.com`;
+  return { apiKey, subdomain, storeUrl };
+}
+var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
+function plainText(html, limit = 220) {
+  const text = (html ?? "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, entity) => ENTITIES[entity] ?? " ").replace(/\s+/g, " ").trim();
+  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}\u2026` : text;
+}
+function kindOf(type) {
+  const value = (type ?? "").toLowerCase();
+  if (value === "course") return "course";
+  if (value === "bundle") return "bundle";
+  if (value === "community") return "community";
+  return "other";
+}
+function priceLabel(product) {
+  const prices = product.product_prices ?? [];
+  const primary = prices.find((price) => price.is_primary) ?? prices[0];
+  const amount = Number(primary?.price ?? product.price ?? 0);
+  const type = (primary?.price_type ?? "").toLowerCase();
+  const priceId = primary?.id !== void 0 ? String(primary.id) : void 0;
+  if (type === "free" || !Number.isFinite(amount) || amount <= 0) return { label: "Free", priceId };
+  let formatted;
+  try {
+    formatted = new Intl.NumberFormat("en-US", { style: "currency", currency: (primary?.currency || "USD").toUpperCase() }).format(amount);
+  } catch {
+    formatted = `$${amount.toFixed(2)}`;
+  }
+  if (type === "subscription") return { label: `${formatted} subscription`, priceId };
+  if (type === "payment_plan" && primary?.number_of_payments) return { label: `${primary.number_of_payments} payments of ${formatted}`, priceId };
+  return { label: formatted, priceId };
+}
+function toShopProduct(product, storeUrl) {
+  if (!product.name || !product.slug) return null;
+  const kind = kindOf(product.productable_type);
+  const slug = encodeURIComponent(product.slug);
+  const { label, priceId } = priceLabel(product);
+  const checkoutUrl = `${storeUrl}/enroll/${encodeURIComponent(String(product.id))}${priceId ? `?price_id=${encodeURIComponent(priceId)}` : ""}`;
+  const landing = kind === "course" ? `${storeUrl}/courses/${slug}` : kind === "bundle" ? `${storeUrl}/bundles/${slug}` : checkoutUrl;
+  const image = product.card_image_url?.trim();
+  return {
+    id: String(product.id),
+    name: product.name,
+    kind,
+    description: plainText(product.description),
+    imageUrl: image && /^https:\/\//i.test(image) ? image : void 0,
+    priceLabel: label,
+    productUrl: landing,
+    checkoutUrl
+  };
+}
+async function fetchProducts(config, fetchImpl) {
+  const products = [];
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const response = await fetchImpl(`${API_BASE}/products?page=${page}&limit=${PAGE_SIZE}`, {
+      headers: { "X-Auth-API-Key": config.apiKey, "X-Auth-Subdomain": config.subdomain, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    if (!response.ok) throw new Error(`Thinkific responded ${response.status}`);
+    const body = await response.json();
+    products.push(...body.items ?? []);
+    if (!body.meta?.pagination?.next_page) break;
+  }
+  return products.filter((product) => (product.status ?? "published") === "published" && !product.hidden && !product.private).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((product) => toShopProduct(product, config.storeUrl)).filter((product) => product !== null);
+}
+function createThinkificShop(env = process.env, fetchImpl = fetch) {
+  let cached = null;
+  return {
+    async catalog({ refresh = false } = {}) {
+      const config = readConfig(env);
+      if (!config) return { status: "not_configured", products: [] };
+      if (!refresh && cached && Date.now() - cached.fetchedAt < CACHE_MS) {
+        return { status: "live", storeUrl: config.storeUrl, products: cached.products, updatedAt: cached.updatedAt };
+      }
+      try {
+        const products = await fetchProducts(config, fetchImpl);
+        const now = /* @__PURE__ */ new Date();
+        cached = { products, updatedAt: now.toISOString(), fetchedAt: now.getTime() };
+        return { status: "live", storeUrl: config.storeUrl, products, updatedAt: cached.updatedAt };
+      } catch (error) {
+        console.error("Thinkific catalog fetch failed:", error instanceof Error ? error.message : error);
+        return { status: "unavailable", storeUrl: config.storeUrl, products: cached?.products ?? [], updatedAt: cached?.updatedAt };
+      }
+    }
+  };
+}
+
 // apps/api/src/app.ts
 var loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
 var attendanceSchema = z.object({ status: z.enum(["expected", "present", "went_home"]), signature: z.string().optional() });
@@ -540,7 +638,7 @@ function scopedDashboard(user) {
     }
   };
 }
-function createApp(broadcast = () => void 0) {
+function createApp(broadcast = () => void 0, shop = createThinkificShop()) {
   const app2 = express();
   app2.use(cors({ origin: true, credentials: true }));
   app2.use(express.json({ limit: "6mb" }));
@@ -559,6 +657,10 @@ function createApp(broadcast = () => void 0) {
       if (created.length) broadcast("invoice:updated", { generated: created.length });
     }
     return res.json(scopedDashboard(req.user));
+  });
+  app2.get("/api/shop", authenticate, async (req, res) => {
+    const refresh = req.query.refresh === "1" && req.user.role === "admin";
+    return res.json(await shop.catalog({ refresh }));
   });
   app2.patch("/api/attendance/:childId", authenticate, allow("admin", "teacher"), (req, res) => {
     const body = parseBody(attendanceSchema, req.body, res);

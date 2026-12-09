@@ -1,12 +1,39 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from './app';
 import { resetDemoStore } from './store';
+import { createThinkificShop } from './thinkific';
 
 async function login(app: ReturnType<typeof createApp>['app'], email: string) {
   const response = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
   return response.body.token as string;
 }
+
+
+// Two pages of Thinkific Admin API products, including ones the shop must hide.
+const thinkificPages = [
+  { items: [
+    { id: 101, name: 'Kindergarten Readiness', slug: 'k-ready', status: 'published', hidden: false, private: false, position: 2, productable_type: 'Course', description: '<p>Get your child <strong>ready</strong> &amp; confident.</p><script>alert(1)</script>', card_image_url: 'https://cdn.thinkific.test/k.png', product_prices: [{ id: 9001, is_primary: true, price: '49.0', currency: 'USD', price_type: 'single' }] },
+    { id: 102, name: 'Draft Course', slug: 'draft', status: 'draft', position: 1, productable_type: 'Course', product_prices: [] },
+    { id: 103, name: 'Hidden Course', slug: 'hidden', status: 'published', hidden: true, position: 1, productable_type: 'Course', product_prices: [] },
+  ], meta: { pagination: { current_page: 1, next_page: 2 } } },
+  { items: [
+    { id: 104, name: 'Parenting Toolkit Bundle', slug: 'toolkit', status: 'published', hidden: false, private: false, position: 1, productable_type: 'Bundle', description: 'Three courses in one.', card_image_url: 'http://insecure.test/x.png', product_prices: [{ id: 9002, is_primary: true, price: '19.0', currency: 'USD', price_type: 'subscription' }] },
+    { id: 105, name: 'Free Sleep Guide', slug: 'sleep', status: 'published', hidden: false, private: false, position: 3, productable_type: 'Course', product_prices: [{ id: 9003, is_primary: true, price: '0.0', price_type: 'free' }] },
+    { id: 106, name: 'Private Coaching', slug: 'coach', status: 'published', hidden: false, private: true, position: 4, productable_type: 'Course', product_prices: [] },
+  ], meta: { pagination: { current_page: 2, next_page: null } } },
+];
+
+function fakeThinkific(options: { fail?: boolean } = {}) {
+  const fetchMock = vi.fn(async (url: string | URL | Request) => {
+    if (options.fail) return new Response('{}', { status: 503 });
+    const page = Number(new URL(String(url)).searchParams.get('page'));
+    return new Response(JSON.stringify(thinkificPages[page - 1] ?? { items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  return fetchMock;
+}
+
+const shopEnv = { THINKIFIC_API_KEY: 'secret-key-123', THINKIFIC_SUBDOMAIN: 'brightpath' };
 
 describe('Child Care Compass API', () => {
   beforeEach(() => resetDemoStore());
@@ -305,7 +332,7 @@ describe('Child Care Compass API', () => {
     expect(completed.body.status).toBe('completed');
     expect(completed.body.completedOn).toBeTruthy();
     const drill = await request(app).post('/api/drills').set('Authorization', `Bearer ${token}`)
-      .send({ type: 'fire', date: '2026-07-18', timeOfDay: '10:05 AM', durationMinutes: 4, participants: 18 });
+      .send({ type: 'fire', date: new Date().toISOString().slice(0, 10), timeOfDay: '10:05 AM', durationMinutes: 4, participants: 18 });
     expect(drill.status).toBe(201);
     expect(drill.body.conductedBy).toBe('Sarah Johnson');
     const check = await request(app).patch('/api/compliance-checks/check-4').set('Authorization', `Bearer ${token}`).send({ status: 'compliant' });
@@ -442,6 +469,69 @@ describe('Child Care Compass API', () => {
     expect(invalid.status).toBe(400);
     const removed = await request(app).delete(`/api/time-clock/entries/${created.body.id}`).set('Authorization', `Bearer ${token}`);
     expect(removed.status).toBe(200);
+  });
+
+  it('reports the shop as not configured until Thinkific credentials are set', async () => {
+    const fetchMock = fakeThinkific();
+    const { app } = createApp(undefined, createThinkificShop({}, fetchMock));
+    const token = await login(app, 'parent@compass.demo');
+    const response = await request(app).get('/api/shop').set('Authorization', `Bearer ${token}`);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'not_configured', products: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+    const anonymous = await request(app).get('/api/shop');
+    expect(anonymous.status).toBe(401);
+  });
+
+  it('serves the published Thinkific catalog with checkout links and keeps the key server-side', async () => {
+    const fetchMock = fakeThinkific();
+    const { app } = createApp(undefined, createThinkificShop(shopEnv, fetchMock));
+    const token = await login(app, 'parent@compass.demo');
+    const response = await request(app).get('/api/shop').set('Authorization', `Bearer ${token}`);
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe('live');
+    expect(response.body.storeUrl).toBe('https://brightpath.thinkific.com');
+    // Draft, hidden, and private products are filtered out; order follows Thinkific's position.
+    expect(response.body.products.map((product: { name: string }) => product.name)).toEqual(['Parenting Toolkit Bundle', 'Kindergarten Readiness', 'Free Sleep Guide']);
+    const [bundle, course, free] = response.body.products;
+    expect(course).toMatchObject({ kind: 'course', priceLabel: '$49.00', productUrl: 'https://brightpath.thinkific.com/courses/k-ready', checkoutUrl: 'https://brightpath.thinkific.com/enroll/101?price_id=9001', imageUrl: 'https://cdn.thinkific.test/k.png' });
+    expect(course.description).toBe('Get your child ready & confident.');
+    expect(bundle).toMatchObject({ kind: 'bundle', priceLabel: '$19.00 subscription', productUrl: 'https://brightpath.thinkific.com/bundles/toolkit' });
+    expect(bundle.imageUrl).toBeUndefined();
+    expect(free.priceLabel).toBe('Free');
+    // Both pages were requested with the Thinkific auth headers.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const headers = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
+    expect(headers['X-Auth-API-Key']).toBe('secret-key-123');
+    expect(headers['X-Auth-Subdomain']).toBe('brightpath');
+    expect(JSON.stringify(response.body)).not.toContain('secret-key-123');
+  });
+
+  it('caches the catalog, lets only admins force a refresh, and uses a custom store domain', async () => {
+    const fetchMock = fakeThinkific();
+    const { app } = createApp(undefined, createThinkificShop({ ...shopEnv, THINKIFIC_STORE_URL: 'https://learn.brightpath.com/' }, fetchMock));
+    const teacher = await login(app, 'teacher@compass.demo');
+    const admin = await login(app, 'admin@compass.demo');
+    const first = await request(app).get('/api/shop').set('Authorization', `Bearer ${teacher}`);
+    expect(first.body.products[0].checkoutUrl.startsWith('https://learn.brightpath.com/enroll/')).toBe(true);
+    await request(app).get('/api/shop?refresh=1').set('Authorization', `Bearer ${teacher}`);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await request(app).get('/api/shop?refresh=1').set('Authorization', `Bearer ${admin}`);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the last good catalog when Thinkific is unreachable', async () => {
+    let failing = false;
+    const healthy = fakeThinkific();
+    const down = fakeThinkific({ fail: true });
+    const fetchMock = vi.fn((url: string | URL | Request) => failing ? down(url) : healthy(url));
+    const { app } = createApp(undefined, createThinkificShop(shopEnv, fetchMock as unknown as typeof fetch));
+    const admin = await login(app, 'admin@compass.demo');
+    await request(app).get('/api/shop').set('Authorization', `Bearer ${admin}`);
+    failing = true;
+    const response = await request(app).get('/api/shop?refresh=1').set('Authorization', `Bearer ${admin}`);
+    expect(response.body.status).toBe('unavailable');
+    expect(response.body.products).toHaveLength(3);
   });
 
   it('strips document bytes from the dashboard payload', async () => {

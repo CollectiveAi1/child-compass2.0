@@ -55,6 +55,8 @@ vercel
 
 Or import the repo at [vercel.com/new](https://vercel.com/new) — no build settings needed. Then set a strong `JWT_SECRET` in the project’s environment variables.
 
+To turn on the **Shop** tab (the center’s Thinkific courses and products), also set `THINKIFIC_API_KEY` and `THINKIFIC_SUBDOMAIN`, plus `THINKIFIC_STORE_URL` if the school uses a custom domain, then redeploy. The key is used only by the API, which serves a cached, public-only catalog; purchases complete on Thinkific’s own checkout. For `npm run standalone`, set the same variables to bake a snapshot of the current catalog into the demo file.
+
 Serverless notes:
 
 - **Real-time sync**: Vercel functions can’t hold WebSocket connections, so the client automatically falls back from Socket.IO to 15-second polling. The self-hosted server (`npm start`) keeps full WebSocket sync.
