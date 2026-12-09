@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { motion, type HTMLMotionProps } from 'framer-motion';
-import { Compass, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { LOGO_MARK } from '../assets/logoMark';
 
 export const spring = { type: 'spring' as const, damping: 25, stiffness: 200 };
 
 export function Logo() {
-  return <div className="logo-lockup"><span className="logo-mark"><Compass size={23} strokeWidth={2.4} /></span><span><b>Child Compass</b><em>Guiding Growth. Every Step.</em></span></div>;
+  return <div className="logo-lockup"><span className="logo-mark"><img src={LOGO_MARK} alt="" /></span><span><b>Child Care Compass</b><em>Guiding Growth. Every Step.</em></span></div>;
 }
 
 export function Avatar({ label, tone = 'sky', size = 'md' }: { label: string; tone?: string; size?: 'sm' | 'md' | 'lg' }) {
