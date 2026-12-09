@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { BarChart3, BookOpen, CalendarCheck, ClipboardList, Contact, DollarSign, LayoutDashboard, MessageCircle, Settings, ShieldCheck, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
+import { BarChart3, BookOpen, CalendarCheck, ClipboardList, Contact, DollarSign, LayoutDashboard, MessageCircle, Settings, ShieldCheck, ShoppingBag, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
 import { formatMoney, primaryGuardian } from '@compass/shared';
 import { AppShell, type ShellNotification } from '../components/AppShell';
+import { ShopTab } from '../components/ShopTab';
 import { ErrorScreen, LoadingScreen } from '../components/ui';
 import { useDashboard } from '../hooks/useCompass';
 import { useSession } from '../lib/session';
@@ -33,6 +34,7 @@ const navigation = [
   { id: 'cacfp', label: 'CACFP', icon: <UtensilsCrossed size={19}/>, tag: 'Food Program' },
   { id: 'licensing', label: 'Licensing Compliance', icon: <ShieldCheck size={19}/> },
   { id: 'reports', label: 'Reports', icon: <BarChart3 size={19}/> },
+  { id: 'shop', label: 'Shop', icon: <ShoppingBag size={19}/>, tag: 'Thinkific' },
   { id: 'settings', label: 'Settings', icon: <Settings size={19}/> },
 ];
 
@@ -89,6 +91,7 @@ export function AdminPortal() {
       {active === 'cacfp' ? <CacfpTab data={data}/> : null}
       {active === 'licensing' ? <LicensingTab data={data}/> : null}
       {active === 'reports' ? <ReportsTab data={data}/> : null}
+      {active === 'shop' ? <ShopTab centerName={data.center.name} isAdmin/> : null}
       {active === 'settings' ? <SettingsTab data={data}/> : null}
     </main>
   </AppShell>;

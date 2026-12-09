@@ -31,6 +31,12 @@ const styles = readFileSync(resolve(dist, cssFile), 'utf8');
 // Dump the real API seed so the standalone demo matches the server exactly.
 const seed = execFileSync('npx', ['tsx', '-e', "import('./apps/api/src/store.ts').then(m => console.log(JSON.stringify(m.resetDemoStore())))"], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim();
 
+// Snapshot the Thinkific catalog through the server-side client. Only public
+// product data (names, prices, links) lands in the file — never the API key.
+// Without THINKIFIC_API_KEY/THINKIFIC_SUBDOMAIN the shop shows its setup state.
+const shop = execFileSync('npx', ['tsx', '-e', "import('./apps/api/src/thinkific.ts').then(m => m.createThinkificShop().catalog()).then(c => console.log(JSON.stringify(c)))"], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trim();
+console.log(`Shop catalog: ${JSON.parse(shop).status} (${JSON.parse(shop).products.length} products)`);
+
 const mockApi = readFileSync(resolve(root, 'scripts/standalone-mock-api.js'), 'utf8');
 const favicon = readFileSync(resolve(root, 'apps/web/public/icons/icon.svg'));
 
@@ -49,6 +55,7 @@ const html = `<!doctype html>
     <title>Child Compass — Local Demo</title>
     <style>${styles}</style>
     <script>window.__COMPASS_SEED__ = ${inline(seed)};</script>
+    <script>window.__COMPASS_SHOP__ = ${inline(shop)};</script>
     <script>${inline(mockApi)}</script>
   </head>
   <body><div id="root"></div><script type="module">${inline(bundle)}</script></body>

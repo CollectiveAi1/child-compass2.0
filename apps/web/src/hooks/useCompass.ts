@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
 import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus } from '@compass/shared';
-import { API_BASE, ApiFailure, api, getDashboard } from '../lib/api';
+import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog } from '../lib/api';
 import { useSession } from '../lib/session';
 
 const POLL_INTERVAL = 15_000;
@@ -23,6 +23,20 @@ export function useDashboard() {
     if (query.error instanceof ApiFailure && query.error.status === 401) clear();
   }, [query.error, clear]);
   return query;
+}
+
+// The Thinkific catalog changes rarely and the server caches it, so the app
+// asks for it once per visit to the Shop tab. refresh() lets admins pull
+// fresh product data right after editing the store in Thinkific.
+export function useShopCatalog() {
+  const token = useSession(state => state.token)!;
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ['shop'], queryFn: () => getShopCatalog(token), staleTime: 5 * 60_000 });
+  const refresh = useMutation({
+    mutationFn: () => getShopCatalog(token, true),
+    onSuccess: catalog => client.setQueryData(['shop'], catalog),
+  });
+  return { ...query, refresh };
 }
 
 export function useLiveSync() {

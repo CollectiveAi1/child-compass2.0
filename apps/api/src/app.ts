@@ -5,6 +5,7 @@ import type { Activity, AttendanceStatus, CenterDocumentFile, CenterEvent, Child
 import { weekMondayOf } from '@compass/shared';
 import { allow, authenticate, signUser, type AuthRequest } from './auth';
 import { store, today } from './store';
+import { createThinkificShop, type ShopService } from './thinkific';
 
 type Broadcast = (event: string, payload: unknown) => void;
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
@@ -167,7 +168,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>) {
   };
 }
 
-export function createApp(broadcast: Broadcast = () => undefined) {
+export function createApp(broadcast: Broadcast = () => undefined, shop: ShopService = createThinkificShop()) {
   const app = express();
   app.use(cors({ origin: true, credentials: true }));
   app.use(express.json({ limit: '6mb' }));
@@ -189,6 +190,12 @@ export function createApp(broadcast: Broadcast = () => undefined) {
       if (created.length) broadcast('invoice:updated', { generated: created.length });
     }
     return res.json(scopedDashboard(req.user!));
+  });
+
+  // Thinkific storefront for every portal. Only admins may bypass the cache.
+  app.get('/api/shop', authenticate, async (req: AuthRequest, res) => {
+    const refresh = req.query.refresh === '1' && req.user!.role === 'admin';
+    return res.json(await shop.catalog({ refresh }));
   });
 
   app.patch('/api/attendance/:childId', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {

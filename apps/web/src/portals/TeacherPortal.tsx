@@ -1,9 +1,10 @@
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BookOpen, Camera, Check, ChevronRight, ClipboardCheck, Clock3, Coffee, Download, FileText, LayoutDashboard, MessageCircle, Moon, Plus, Send, Sparkles, Timer, Upload, Utensils, Users } from 'lucide-react';
+import { BookOpen, Camera, Check, ChevronRight, ClipboardCheck, Clock3, Coffee, Download, FileText, LayoutDashboard, MessageCircle, Moon, Plus, Send, ShoppingBag, Sparkles, Timer, Upload, Utensils, Users } from 'lucide-react';
 import type { ActivityType, AttendanceStatus, Child, DashboardData } from '@compass/shared';
 import { formatMinutes, nextAttendanceStatus, timeEntryMinutes, weekMondayOf } from '@compass/shared';
 import { AppShell } from '../components/AppShell';
+import { ShopTab } from '../components/ShopTab';
 import { Avatar, Button, ErrorScreen, LoadingScreen, Modal, spring } from '../components/ui';
 import { useActivity, useAttendance, useClockIn, useClockOut, useDashboard, useMarkThreadRead, useMessage, useUploadDocument } from '../hooks/useCompass';
 import { getDocumentFile } from '../lib/api';
@@ -17,6 +18,7 @@ const nav = [
   { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck size={19}/> },
   { id: 'curriculum', label: 'Curriculum', icon: <BookOpen size={19}/> },
   { id: 'messages', label: 'Family Messages', icon: <MessageCircle size={19}/> },
+  { id: 'shop', label: 'Shop', icon: <ShoppingBag size={19}/> },
 ];
 
 function timeMode() {
@@ -148,6 +150,8 @@ export function TeacherPortal() {
       {active === 'curriculum' ? <section className="curriculum-page"><div className="curriculum-hero"><div><p className="eyebrow">Today’s curriculum</p><h1>{data.curriculum[0]?.theme}</h1><p>{data.curriculum[0]?.goal}</p></div><span className="hero-flower">✿</span></div><div className="curriculum-grid"><article className="panel"><p className="eyebrow">Materials basket</p><h2>Gather these</h2><ul className="material-list">{data.curriculum[0]?.materials.map(item => <li key={item}><Check/>{item}</li>)}</ul></article><article className="panel"><p className="eyebrow">Day rhythm</p><h2>Learning plan</h2><div className="schedule-full">{data.curriculum[0]?.schedule.map(item => <div key={item.time}><time>{item.time}</time><i/><span><b>{item.title}</b><p>{item.detail}</p></span></div>)}</div></article><TeacherDocuments data={data}/></div></section> : null}
 
       {active === 'messages' ? <section className="messages-page panel"><aside><p className="eyebrow">Family inbox</p><h2>Conversations</h2>{conversations.map(child => { const last = data.messages.filter(item => item.childId === child.id).at(-1); const unread = unreadFor(child.id); return <button key={child.id} className={child.id === activeChild?.id ? 'active' : ''} onClick={() => setConversationId(child.id)}><Avatar label={`${child.firstName} ${child.lastName}`} tone={child.avatar}/><span><b>{child.firstName}’s family</b><small>{last ? last.body : 'Start the conversation'}</small></span>{unread ? <i>{unread}</i> : null}</button>; })}</aside>{activeChild ? <main><header><Avatar label={`${activeChild.firstName} ${activeChild.lastName}`} tone={activeChild.avatar}/><div><b>{activeChild.firstName}’s family</b><small>Parents & guardians of {activeChild.firstName}</small></div></header><div className="chat-thread">{thread.map(item => <div key={item.id} className={item.senderId === user.id ? 'mine' : ''}><span>{item.body}</span><time>{new Date(item.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>)}</div><form onSubmit={async event => { event.preventDefault(); if (!message.trim()) return; await send.mutateAsync({ childId: activeChild.id, body: message }); setMessage(''); }}><input value={message} onChange={event => setMessage(event.target.value)} placeholder="Write a warm update…"/><Button className="button-primary" disabled={!message.trim() || send.isPending}><Send/></Button></form></main> : null}</section> : null}
+
+      {active === 'shop' ? <ShopTab centerName={data.center.name}/> : null}
     </main>
     <AnimatePresence>{quick ? <QuickLog children={data.children} onClose={() => setQuick(false)}/> : null}{handover ? <HandoverModal child={handover} onClose={() => setHandover(null)}/> : null}</AnimatePresence>
   </AppShell>;

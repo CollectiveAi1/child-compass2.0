@@ -117,6 +117,8 @@
     if (!user) return json({ error: 'unauthorized', message: 'Please sign in to continue.' }, 401);
 
     if (path === '/auth/me' && method === 'GET') return json({ user });
+    // Thinkific catalog snapshot taken when this file was built (public data only).
+    if (path === '/shop' && method === 'GET') return json(window.__COMPASS_SHOP__ || { status: 'not_configured', products: [] });
     if (path === '/dashboard' && method === 'GET') {
       if (db.center.autoWeeklyBilling) runWeeklyBilling(user.centerId);
       return json(scopedDashboard(user));

@@ -396,6 +396,32 @@ export interface DashboardData {
   };
 }
 
+// The center's Thinkific storefront, as served by GET /api/shop. The API key
+// stays on the server; clients only ever see public catalog data and links
+// that open Thinkific's own secure checkout.
+export type ShopProductKind = 'course' | 'bundle' | 'community' | 'other';
+
+export interface ShopProduct {
+  id: string;
+  name: string;
+  kind: ShopProductKind;
+  description: string;
+  imageUrl?: string;
+  priceLabel: string;
+  productUrl: string;
+  checkoutUrl: string;
+}
+
+export interface ShopCatalog {
+  // live: catalog loaded from Thinkific · not_configured: no API key/subdomain
+  // on the server yet · unavailable: Thinkific could not be reached (products
+  // holds the last good copy, if any).
+  status: 'live' | 'not_configured' | 'unavailable';
+  storeUrl?: string;
+  products: ShopProduct[];
+  updatedAt?: string;
+}
+
 export interface ApiError {
   error: string;
   message: string;
