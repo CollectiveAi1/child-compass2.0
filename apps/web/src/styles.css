@@ -32,7 +32,8 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3,.logo-lockup{font-family:'Nunito','DM Sans',san
 
 /* Logo */
 .logo-lockup{display:flex;align-items:center;gap:11px;color:#2b3c55;line-height:1}
-.logo-mark{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--gold);background:radial-gradient(circle at 32% 28%,#25509e,#122b5c 74%);box-shadow:0 0 0 3px rgba(84,135,209,.35),0 8px 18px rgba(14,33,72,.35)}
+.logo-mark{width:44px;height:44px;flex:0 0 auto;border-radius:12px;display:grid;place-items:center;background:#fff;box-shadow:0 0 0 1px rgba(18,41,91,.08),0 8px 18px rgba(14,33,72,.22)}
+.logo-mark img{width:36px;height:36px;display:block}
 .logo-lockup>span:last-child{display:grid;font-size:14px}
 .logo-lockup b{font-size:17px;letter-spacing:-.01em}
 .logo-lockup em{font-style:normal;color:#6383a0;margin-top:3px;font-size:10.5px}
@@ -115,7 +116,7 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3,.logo-lockup{font-family:'Nunito','DM Sans',san
 .app-shell.nav-collapsed{grid-template-columns:84px minmax(0,1fr)}
 .sidebar{position:sticky;top:0;height:100vh;padding:24px 16px 18px;display:flex;flex-direction:column;background:linear-gradient(180deg,#1c3f7d 0%,#16305f 55%,#102550 100%);color:#c7d5ee;z-index:20;overflow-y:auto;scrollbar-width:thin}
 .sidebar .logo-lockup{padding:0 6px 24px;color:#fff}
-.sidebar .logo-lockup b{color:#fff}.sidebar .logo-lockup em{color:#9db4dc}
+.sidebar .logo-lockup b{color:#fff;font-size:15.5px;white-space:nowrap}.sidebar .logo-lockup em{color:#9db4dc}
 .sidebar nav{display:grid;gap:4px}
 .sidebar nav button,.logout-link{min-height:45px;border:0;background:transparent;border-radius:12px;display:flex;align-items:center;gap:12px;padding:0 13px;color:#b9c8e6;font-weight:600;font-size:13.5px;text-align:left;transition:background .15s,color .15s}
 .sidebar nav button:hover{background:rgba(255,255,255,.08);color:#fff}

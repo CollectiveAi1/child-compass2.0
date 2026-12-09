@@ -1,6 +1,6 @@
 // Minimal offline-friendly service worker: network-first for navigations and
 // API calls, cache-first for hashed static assets.
-const CACHE = 'compass-v1';
+const CACHE = 'compass-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg'];
 
 self.addEventListener('install', event => {

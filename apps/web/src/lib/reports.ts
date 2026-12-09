@@ -38,7 +38,7 @@ export function reportHtml(table: ReportTable, centerName: string): string {
   return `
     <header class="print-head">
       <div><h1>${escapeHtml(table.title)}</h1>${table.subtitle ? `<p>${escapeHtml(table.subtitle)}</p>` : ''}</div>
-      <div class="print-brand"><b>${escapeHtml(centerName)}</b><span>Child Compass · Generated ${new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span></div>
+      <div class="print-brand"><b>${escapeHtml(centerName)}</b><span>Child Care Compass · Generated ${new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span></div>
     </header>
     <table class="print-table">
       <thead><tr>${table.columns.map(column => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead>

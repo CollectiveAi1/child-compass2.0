@@ -1,7 +1,8 @@
-// Renders apps/web/public/icons/icon.svg into the PNG sizes required by the PWA
+// Renders apps/web/public/icons/icon.svg (the Child Care Compass mark on a white
+// tile; source art in docs/brand/) into the PNG sizes required by the PWA
 // manifest, iOS home screens, and the desktop app. Run after changing the SVG:
 //   node scripts/make-icons.mjs
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 Object.defineProperty(process, 'getuid', { value: () => 1000 });
 const { default: sparticuz } = await import('@sparticuz/chromium');
@@ -25,3 +26,5 @@ await render(512, 'icon-512.png');
 // Maskable icons need a safe zone: content within the inner 80%.
 await render(512, 'icon-maskable-512.png', 51);
 await browser.close();
+await copyFile(resolve(iconsDir, 'icon-512.png'), resolve('apps/desktop/icon.png'));
+console.log('wrote apps/desktop/icon.png');

@@ -30,7 +30,7 @@ function ProductCard({ product }: { product: ShopProduct }) {
 
 // The center's Thinkific storefront, shared by every portal. Families and
 // staff browse here; purchases complete on Thinkific's own secure checkout in
-// a new tab, so no card details ever pass through Child Compass.
+// a new tab, so no card details ever pass through Child Care Compass.
 export function ShopTab({ centerName, isAdmin = false }: { centerName: string; isAdmin?: boolean }) {
   const { data: catalog, isLoading, isError, refetch, refresh } = useShopCatalog();
   const [search, setSearch] = useState('');
