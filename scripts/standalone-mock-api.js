@@ -113,6 +113,7 @@
       if (!user || body.password !== 'demo123') return json({ error: 'invalid_credentials', message: 'That email and password do not match.' }, 401);
       return json({ token: `demo-token-${user.id}`, user });
     }
+    if (path === '/health') return json({ status: 'ok', service: 'Child Compass (standalone demo)', storage: 'browser' });
     const user = userFromToken(headers);
     if (!user) return json({ error: 'unauthorized', message: 'Please sign in to continue.' }, 401);
 
@@ -425,7 +426,6 @@
         return json(check);
       }
     }
-    if (path === '/health') return json({ status: 'ok', service: 'Child Compass (standalone demo)', storage: 'browser' });
     return notFound('That route does not exist.');
   }
 
