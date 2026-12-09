@@ -425,7 +425,7 @@
         return json(check);
       }
     }
-    if (path === '/health') return json({ status: 'ok', service: 'Child Compass (standalone demo)' });
+    if (path === '/health') return json({ status: 'ok', service: 'Child Compass (standalone demo)', storage: 'browser' });
     return notFound('That route does not exist.');
   }
 

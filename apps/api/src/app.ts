@@ -6,6 +6,7 @@ import { weekMondayOf } from '@compass/shared';
 import { allow, authenticate, signUser, type AuthRequest } from './auth';
 import { store, today } from './store';
 import { createThinkificShop, type ShopService } from './thinkific';
+import { createSupabasePersistence, type Persistence } from './persistence';
 
 type Broadcast = (event: string, payload: unknown) => void;
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
@@ -168,11 +169,13 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>) {
   };
 }
 
-export function createApp(broadcast: Broadcast = () => undefined, shop: ShopService = createThinkificShop()) {
+export function createApp(broadcast: Broadcast = () => undefined, shop: ShopService = createThinkificShop(), persistence: Persistence | undefined = createSupabasePersistence()) {
   const app = express();
   app.use(cors({ origin: true, credentials: true }));
   app.use(express.json({ limit: '6mb' }));
-  app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass' }));
+  if (persistence) app.use(persistence.middleware);
+  // Behind persistence, so a 200 here also means the database answered.
+  app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass', storage: persistence?.kind ?? 'memory' }));
 
   app.post('/api/auth/login', (req, res) => {
     const body = parseBody(loginSchema, req.body, res);

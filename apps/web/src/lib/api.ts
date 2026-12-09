@@ -22,6 +22,8 @@ export interface LoginResponse { token: string; user: User }
 export const login = (email: string, password: string) => api<LoginResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
 export const getDashboard = (token: string) => api<DashboardData>('/dashboard', {}, token);
 export const getShopCatalog = (token: string, refresh = false) => api<ShopCatalog>(`/shop${refresh ? '?refresh=1' : ''}`, {}, token);
+export type StorageKind = 'supabase' | 'memory' | 'browser';
+export const getStorageKind = () => api<{ storage: StorageKind }>('/health').then(health => health.storage);
 export const getDocumentFile = (documentId: string, token: string) => api<CenterDocumentFile>(`/documents/${documentId}`, {}, token);
 
 export const roleLabel: Record<Role, string> = { admin: 'Center Director', teacher: 'Classroom Teacher', parent: 'Parent & Guardian' };
