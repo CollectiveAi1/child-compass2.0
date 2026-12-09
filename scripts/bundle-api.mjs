@@ -16,7 +16,15 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  packages: 'external',
+  // npm packages stay external (resolved from node_modules at runtime), but the
+  // @compass/* workspace packages point at raw .ts source and must be inlined.
+  plugins: [{
+    name: 'external-npm-only',
+    setup(b) {
+      b.onResolve({ filter: /^[^./]/ }, (args) =>
+        args.path.startsWith('@compass/') ? undefined : { path: args.path, external: true });
+    },
+  }],
   logLevel: 'info',
   // A checked-in copy of api/index.mjs must exist so Vercel detects the
   // serverless function when it validates vercel.json's `functions` glob —

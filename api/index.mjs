@@ -4,7 +4,13 @@
 import express from "express";
 import cors from "cors";
 import { z } from "zod";
-import { weekMondayOf } from "@compass/shared";
+
+// packages/shared/src/index.ts
+function weekMondayOf(date = /* @__PURE__ */ new Date()) {
+  const monday = new Date(date);
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+  return monday.toISOString().slice(0, 10);
+}
 
 // apps/api/src/auth.ts
 import jwt from "jsonwebtoken";
