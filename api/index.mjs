@@ -83,7 +83,7 @@ function medicalFor(index, allergies) {
     ]
   };
 }
-function seed() {
+function createSeedStore() {
   const center = {
     id: "center-1",
     name: "Bright Path Learning Center",
@@ -332,8 +332,12 @@ function seed() {
   );
   return { center, users, classrooms, children, activities, messages, invoices, curriculum, enrollments, events, meals, cacfpClaims, documents, attendanceLog, inspections, complaints, violations, correctiveActions, drills, complianceChecks, timeEntries };
 }
-var current = seed();
+var current = createSeedStore();
 var store = () => current;
+function replaceStore(next) {
+  current = next;
+  return current;
+}
 
 // apps/api/src/auth.ts
 var JWT_SECRET = process.env.JWT_SECRET || "compass-demo-secret-change-in-production";
@@ -466,6 +470,192 @@ function createThinkificShop(env = process.env, fetchImpl = fetch) {
       }
     }
   };
+}
+
+// apps/api/src/persistence.ts
+var CENTER = "center";
+var ORDER = "__order";
+var COLLECTIONS = Object.keys(createSeedStore()).filter((key) => key !== CENTER);
+var rowKey = (collection, id) => `${collection}
+${id}`;
+var splitKey = (key) => {
+  const at = key.indexOf("\n");
+  return [key.slice(0, at), key.slice(at + 1)];
+};
+function snapshot(data) {
+  const rows = /* @__PURE__ */ new Map();
+  rows.set(rowKey(CENTER, data.center.id), JSON.stringify(data.center));
+  for (const collection of COLLECTIONS) {
+    const list = data[collection];
+    rows.set(rowKey(ORDER, collection), JSON.stringify(list.map((record) => record.id)));
+    for (const record of list) rows.set(rowKey(collection, record.id), JSON.stringify(record));
+  }
+  return rows;
+}
+function restore(rows) {
+  const grouped = /* @__PURE__ */ new Map();
+  let center;
+  for (const [key, json] of rows) {
+    const [collection, id] = splitKey(key);
+    if (collection === ORDER) continue;
+    if (collection === CENTER) {
+      center = JSON.parse(json);
+      continue;
+    }
+    if (!grouped.has(collection)) grouped.set(collection, /* @__PURE__ */ new Map());
+    grouped.get(collection).set(id, JSON.parse(json));
+  }
+  if (!center) throw new Error("Stored data has no center record.");
+  const data = { center };
+  for (const collection of COLLECTIONS) {
+    const byId = grouped.get(collection) ?? /* @__PURE__ */ new Map();
+    const order = rows.get(rowKey(ORDER, collection));
+    const list = [];
+    for (const id of order ? JSON.parse(order) : []) {
+      if (!byId.has(id)) continue;
+      list.push(byId.get(id));
+      byId.delete(id);
+    }
+    list.push(...byId.values());
+    data[collection] = list;
+  }
+  return data;
+}
+function createPersistence(backend) {
+  let baseline = /* @__PURE__ */ new Map();
+  let since = 0;
+  let loaded = false;
+  let queue = Promise.resolve();
+  async function seed() {
+    const data = createSeedStore();
+    const rows = snapshot(data);
+    const result = await backend.commit([...rows].map(([key, json]) => {
+      const [c, i] = splitKey(key);
+      return { c, i, json };
+    }), true);
+    if (!result.applied) return pull();
+    baseline = rows;
+    since = result.revision;
+    loaded = true;
+    replaceStore(data);
+  }
+  async function pull() {
+    const { revision, rows } = await backend.sync(since);
+    if (!loaded && revision === 0) return seed();
+    if (rows.length) {
+      const next = loaded ? new Map(baseline) : /* @__PURE__ */ new Map();
+      for (const row of rows) {
+        const key = rowKey(row.c, row.i);
+        if (row.x) next.delete(key);
+        else next.set(key, JSON.stringify(row.d));
+      }
+      replaceStore(restore(next));
+      baseline = next;
+    }
+    since = revision;
+    loaded = true;
+  }
+  async function push() {
+    const current2 = snapshot(store());
+    const changes = [];
+    for (const [key, json] of current2) {
+      if (baseline.get(key) !== json) {
+        const [c, i] = splitKey(key);
+        changes.push({ c, i, json });
+      }
+    }
+    for (const key of baseline.keys()) {
+      if (!current2.has(key)) {
+        const [c, i] = splitKey(key);
+        changes.push({ c, i, json: null });
+      }
+    }
+    if (!changes.length) return;
+    try {
+      const result = await backend.commit(changes);
+      baseline = current2;
+      if (result.previous === since) since = result.revision;
+    } catch (error) {
+      replaceStore(restore(baseline));
+      throw error;
+    }
+  }
+  function unavailable(res, end) {
+    const body = JSON.stringify({ error: "storage_unavailable", message: "The center database could not be reached. Please try again in a moment." });
+    res.statusCode = 503;
+    res.removeHeader("ETag");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Length", String(Buffer.byteLength(body)));
+    end(body);
+  }
+  async function handle(req, res, next) {
+    try {
+      await pull();
+    } catch (error) {
+      console.error("Database sync failed:", error);
+      unavailable(res, (body) => res.end(body));
+      return;
+    }
+    await new Promise((resolve) => {
+      let ending = false;
+      res.once("close", () => {
+        if (!ending) resolve();
+      });
+      const end = res.end.bind(res);
+      res.end = ((...args) => {
+        ending = true;
+        res.end = end;
+        push().then(() => end(...args), (error) => {
+          console.error("Database save failed:", error);
+          if (res.headersSent) end(...args);
+          else unavailable(res, (body) => end(body));
+        }).finally(resolve);
+        return res;
+      });
+      next();
+    });
+  }
+  return {
+    kind: "supabase",
+    middleware: (req, res, next) => {
+      const run = () => handle(req, res, next).catch(next);
+      queue = queue.then(run, run);
+    }
+  };
+}
+function supabaseBackend(url, publishableKey, storageKey, fetchImpl = fetch) {
+  async function rpc(name, body) {
+    const response = await fetchImpl(`${url}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      headers: { apikey: publishableKey, "Content-Type": "application/json" },
+      body,
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new Error(`Supabase ${name} failed with ${response.status}: ${detail.slice(0, 200)}`);
+    }
+    return response.json();
+  }
+  const key = JSON.stringify(storageKey);
+  return {
+    sync: (since) => rpc("compass_sync", `{"p_key":${key},"p_since":${since}}`),
+    // Record JSON is spliced in as-is rather than parsed and re-serialized.
+    commit: (rows, seed = false) => rpc(
+      "compass_commit",
+      `{"p_key":${key},"p_seed":${seed},"p_rows":[${rows.map((row) => `{"c":${JSON.stringify(row.c)},"i":${JSON.stringify(row.i)},"d":${row.json ?? "null"}}`).join(",")}]}`
+    )
+  };
+}
+function createSupabasePersistence(env = process.env, fetchImpl = fetch) {
+  const url = env.SUPABASE_URL?.trim().replace(/\/+$/, "");
+  const publishableKey = env.SUPABASE_PUBLISHABLE_KEY?.trim();
+  const storageKey = env.COMPASS_DB_KEY?.trim();
+  if (!url && !publishableKey && !storageKey) return void 0;
+  if (!url || !publishableKey || !storageKey || !/^https:\/\/[^/]+$/.test(url)) {
+    throw new Error("Database settings are incomplete: set SUPABASE_URL (https://\u2026), SUPABASE_PUBLISHABLE_KEY and COMPASS_DB_KEY together.");
+  }
+  return createPersistence(supabaseBackend(url, publishableKey, storageKey, fetchImpl));
 }
 
 // apps/api/src/app.ts
@@ -644,11 +834,12 @@ function scopedDashboard(user) {
     }
   };
 }
-function createApp(broadcast = () => void 0, shop = createThinkificShop()) {
+function createApp(broadcast = () => void 0, shop = createThinkificShop(), persistence = createSupabasePersistence()) {
   const app2 = express();
   app2.use(cors({ origin: true, credentials: true }));
   app2.use(express.json({ limit: "6mb" }));
-  app2.get("/api/health", (_req, res) => res.json({ status: "ok", service: "Child Care Compass" }));
+  if (persistence) app2.use(persistence.middleware);
+  app2.get("/api/health", (_req, res) => res.json({ status: "ok", service: "Child Care Compass", storage: persistence?.kind ?? "memory" }));
   app2.post("/api/auth/login", (req, res) => {
     const body = parseBody(loginSchema, req.body, res);
     if (!body) return;

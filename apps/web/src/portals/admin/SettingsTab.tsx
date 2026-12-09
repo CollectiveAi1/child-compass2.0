@@ -2,11 +2,19 @@ import { useState } from 'react';
 import { Building2, CheckCircle2, Save, ShieldCheck, Users } from 'lucide-react';
 import type { DashboardData } from '@compass/shared';
 import { Button } from '../../components/ui';
-import { useUpdateCenter } from '../../hooks/useCompass';
+import { useStorageKind, useUpdateCenter } from '../../hooks/useCompass';
+import type { StorageKind } from '../../lib/api';
 import { SectionHead, StatCard } from './common';
+
+const storageNote: Record<StorageKind, string> = {
+  supabase: 'Center records are saved to the database as you work and kept across restarts.',
+  memory: 'Demo data resets when the server restarts. Connect a database before storing real center records.',
+  browser: 'This standalone demo keeps changes in this browser window only; reloading starts over.',
+};
 
 export function SettingsTab({ data }: { data: DashboardData }) {
   const update = useUpdateCenter();
+  const storage = useStorageKind();
   const [form, setForm] = useState({ name: data.center.name, address: data.center.address, phone: data.center.phone, license: data.center.license, capacity: String(data.center.capacity) });
   const [saved, setSaved] = useState(false);
 
@@ -48,7 +56,7 @@ export function SettingsTab({ data }: { data: DashboardData }) {
             <div className="room-fill"><b>{enrolled} / {room.capacity}</b><small>enrolled</small></div>
           </div>;
         })}</div>
-        <p className="empty-note">Demo data resets when the server restarts. Connect a database before storing real center records.</p>
+        {storage && <p className="empty-note">{storageNote[storage]}</p>}
       </article>
     </section>
   </>;

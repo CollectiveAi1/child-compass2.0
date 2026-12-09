@@ -1,8 +1,9 @@
 import type { Activity, AttendanceEntry, CacfpClaim, Center, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
 
-// In-memory demo storage. On Vercel it lives in the function instance's memory
-// and resets when the instance recycles; swap for a managed PostgreSQL database
-// before storing real center data.
+// The working copy of center data that every route reads and mutates. Without a
+// database it is plain in-memory demo data; with Supabase configured (see
+// persistence.ts) it is loaded from and saved back to the database around each
+// request, starting from this seed the first time.
 export interface DemoStore {
   center: Center;
   users: User[];
@@ -87,7 +88,7 @@ function medicalFor(index: number, allergies: string[]): NonNullable<Child['medi
   };
 }
 
-function seed(): DemoStore {
+export function createSeedStore(): DemoStore {
   const center: Center = {
     id: 'center-1', name: 'Bright Path Learning Center', address: '1840 Meadow Lane, Columbus, OH',
     phone: '(614) 555-0184', license: 'OH-ELC-28491', capacity: 48, autoWeeklyBilling: false,
@@ -316,6 +317,7 @@ function seed(): DemoStore {
   return { center, users, classrooms, children, activities, messages, invoices, curriculum, enrollments, events, meals, cacfpClaims, documents, attendanceLog, inspections, complaints, violations, correctiveActions, drills, complianceChecks, timeEntries };
 }
 
-let current = seed();
+let current = createSeedStore();
 export const store = () => current;
-export function resetDemoStore(): DemoStore { current = seed(); return current; }
+export function replaceStore(next: DemoStore): DemoStore { current = next; return current; }
+export function resetDemoStore(): DemoStore { return replaceStore(createSeedStore()); }
