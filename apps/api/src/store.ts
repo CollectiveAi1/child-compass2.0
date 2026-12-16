@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Activity, AttendanceEntry, CacfpClaim, Center, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
 
 // The working copy of center data that every route reads and mutates. Without a
@@ -317,7 +318,33 @@ export function createSeedStore(): DemoStore {
   return { center, users, classrooms, children, activities, messages, invoices, curriculum, enrollments, events, meals, cacfpClaims, documents, attendanceLog, inspections, complaints, violations, correctiveActions, drills, complianceChecks, timeEntries };
 }
 
-let current = createSeedStore();
-export const store = () => current;
-export function replaceStore(next: DemoStore): DemoStore { current = next; return current; }
-export function resetDemoStore(): DemoStore { return replaceStore(createSeedStore()); }
+/** The demo center's id (Bright Path Learning Center in the seed above). */
+export const DEMO_CENTER_ID = 'center-1';
+
+/** A brand-new center: its profile and its first admin, and nothing else yet. */
+export function createCenterStore(center: Center, admin: User): DemoStore {
+  return {
+    center, users: [admin], classrooms: [], children: [], activities: [], messages: [], invoices: [], curriculum: [],
+    enrollments: [], events: [], meals: [], cacfpClaims: [], documents: [], attendanceLog: [], inspections: [],
+    complaints: [], violations: [], correctiveActions: [], drills: [], complianceChecks: [], timeEntries: [],
+  };
+}
+
+// Every request runs against one center's records. The API sets that center
+// per request (runInCenter); store() then answers with it, so a route can only
+// ever see the center of the person who made the request. Outside a request
+// (tests, scripts) store() is the in-memory demo center.
+export interface CenterHolder { data: DemoStore }
+const scope = new AsyncLocalStorage<CenterHolder>();
+let demo = createSeedStore();
+
+export const store = (): DemoStore => scope.getStore()?.data ?? demo;
+export const demoStore = (): DemoStore => demo;
+/** Swaps the records of the center in scope (or the demo center outside a request). */
+export function replaceStore(next: DemoStore): DemoStore {
+  const holder = scope.getStore();
+  if (holder) holder.data = next; else demo = next;
+  return next;
+}
+export function resetDemoStore(): DemoStore { demo = createSeedStore(); return demo; }
+export function runInCenter<T>(holder: CenterHolder, fn: () => T): T { return scope.run(holder, fn); }

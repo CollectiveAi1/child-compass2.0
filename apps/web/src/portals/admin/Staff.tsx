@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { BadgeCheck, Download, Mail, Pencil, Phone, Printer, ShieldAlert, Timer, Trash2, UserPlus, Users } from 'lucide-react';
-import type { DashboardData, StaffCredential, User } from '@compass/shared';
+import type { DashboardData, InviteResult, StaffCredential, User } from '@compass/shared';
 import { formatMinutes, timeEntryMinutes, weekMondayOf } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
 import { useAddStaff, useAddTimeEntry, useDeleteTimeEntry, useUpdateStaff } from '../../hooks/useCompass';
 import { downloadCsv, printReport } from '../../lib/reports';
 import { staffReport, timesheetReport } from './reportDefs';
 import { daysUntil, fmtDate, fmtShortDate, fmtTime, roomName, SectionHead, StatCard, todayIso } from './common';
+import { InviteNotice, invitesFrom, ResendInviteButton } from './invites';
 
 function credentialTone(credential: StaffCredential): 'ok' | 'warning' | 'expired' {
   const days = daysUntil(credential.expires);
@@ -19,12 +20,20 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
   const [form, setForm] = useState({ name: member?.name ?? '', email: member?.email ?? '', title: member?.title ?? 'Teacher', phone: member?.phone ?? '', classroomIds: member?.classroomIds ?? [], credentials: member?.credentials ?? [] });
   const busy = create.isPending || update.isPending;
   const setCredential = (index: number, patch: Partial<StaffCredential>) => setForm(current => ({ ...current, credentials: current.credentials.map((credential, i) => i === index ? { ...credential, ...patch } : credential) }));
+  const [invites, setInvites] = useState<InviteResult[] | null>(null);
+  const [error, setError] = useState('');
+  if (invites) return <Modal title={`${form.name} is on the team`} eyebrow="Center team" onClose={onClose}>
+    <InviteNotice invites={invites}/>
+    <div className="modal-actions"><Button className="button-primary" onClick={onClose}>Done</Button></div>
+  </Modal>;
   return <Modal title={member ? `Edit ${member.name}` : 'Add team member'} eyebrow="Center team" onClose={onClose} wide>
     <form className="stacked-form" onSubmit={async event => {
-      event.preventDefault();
-      if (member) await update.mutateAsync({ staffId: member.id, title: form.title, phone: form.phone, classroomIds: form.classroomIds, credentials: form.credentials });
-      else await create.mutateAsync(form);
-      onClose();
+      event.preventDefault(); setError('');
+      try {
+        if (member) { await update.mutateAsync({ staffId: member.id, title: form.title, phone: form.phone, classroomIds: form.classroomIds, credentials: form.credentials }); onClose(); return; }
+        const sent = invitesFrom(await create.mutateAsync(form)).filter(invite => invite.status !== 'skipped');
+        if (sent.length) setInvites(sent); else onClose();
+      } catch (err) { setError(err instanceof Error ? err.message : 'Could not save this team member.'); }
     }}>
       <div className="form-row">
         <label>Full name<input required maxLength={80} value={form.name} disabled={!!member} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
@@ -48,6 +57,7 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
         </div>)}
         <Button type="button" className="button-ghost button-compact" onClick={() => setForm({ ...form, credentials: [...form.credentials, { name: '', issued: todayIso(), expires: todayIso() }] })}>+ Add credential</Button>
       </fieldset>
+      {error ? <div className="form-error" role="alert">{error}</div> : null}
       <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-primary" disabled={busy}>{busy ? 'Saving…' : member ? 'Save changes' : 'Add team member'}</Button></div>
     </form>
   </Modal>;
@@ -176,6 +186,7 @@ export function StaffTab({ data }: { data: DashboardData }) {
         {member.phone ? <span><Phone size={13}/> {member.phone}</span> : null}
         <span><Users size={13}/> {member.classroomIds.map(id => roomName(data, id)).join(', ') || 'Center-wide'}</span>
         {member.hiredOn ? <span>Joined {fmtDate(member.hiredOn)}</span> : null}
+        {member.role !== 'admin' ? <ResendInviteButton userId={member.id}/> : null}
       </div>
       <div className="credential-list">{(member.credentials ?? []).map(credential => <span key={credential.name + credential.expires} className={`credential-chip tone-${credentialTone(credential)}`}><BadgeCheck size={13}/>{credential.name}<small>exp {fmtDate(credential.expires)}</small></span>)}
       {!member.credentials?.length ? <p className="empty-note">No credentials on file yet.</p> : null}</div>

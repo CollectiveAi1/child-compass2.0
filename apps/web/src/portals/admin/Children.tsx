@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, HandCoins, HeartPulse, Pencil, Phone, Printer, Search, Stethoscope, Syringe, UserPlus } from 'lucide-react';
-import type { Child, ChildMedical, DashboardData } from '@compass/shared';
+import { ChevronRight, HandCoins, HeartPulse, KeyRound, Pencil, Phone, Printer, Search, Stethoscope, Syringe, UserPlus } from 'lucide-react';
+import type { Child, ChildMedical, DashboardData, InviteResult } from '@compass/shared';
 import { childAge, formatMoney } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
 import { useAddChild, useUpdateChild } from '../../hooks/useCompass';
 import { printReport } from '../../lib/reports';
 import { fmtDate, fmtTime, roomName, SectionHead, todayIso } from './common';
+import { InviteNotice, InviteParentModal, invitesFrom, ResendInviteButton, useInvitesEnabled } from './invites';
 
 const emptyMedical: ChildMedical = { physician: '', physicianPhone: '', conditions: '', medications: '', lastPhysical: '', immunizations: [], emergencyContacts: [] };
 
@@ -14,12 +15,23 @@ const toCents = (value: string) => Math.round((Number(value) || 0) * 100);
 
 function AddChildModal({ data, onClose }: { data: DashboardData; onClose: () => void }) {
   const create = useAddChild();
-  const [form, setForm] = useState({ firstName: '', lastName: '', birthday: '', classroomId: data.classrooms[0]?.id ?? '', guardianName: '', guardianPhone: '', allergies: '', notes: '' });
-  return <Modal title="Add a child" eyebrow="Welcome to Bright Path" onClose={onClose} wide>
+  const invitesOn = useInvitesEnabled();
+  const [form, setForm] = useState({ firstName: '', lastName: '', birthday: '', classroomId: data.classrooms[0]?.id ?? '', guardianName: '', guardianPhone: '', guardianEmail: '', allergies: '', notes: '' });
+  const [invites, setInvites] = useState<InviteResult[] | null>(null);
+  if (invites) return <Modal title="Child added" eyebrow={`Welcome to ${data.center.name}`} onClose={onClose}>
+    <InviteNotice invites={invites}/>
+    <div className="modal-actions"><Button className="button-primary" onClick={onClose}>Done</Button></div>
+  </Modal>;
+  if (!data.classrooms.length) return <Modal title="Add a child" eyebrow={`Welcome to ${data.center.name}`} onClose={onClose}>
+    <p className="empty-note">Add a classroom in Settings first, then children can join it.</p>
+    <div className="modal-actions"><Button className="button-primary" onClick={onClose}>OK</Button></div>
+  </Modal>;
+  return <Modal title="Add a child" eyebrow={`Welcome to ${data.center.name}`} onClose={onClose} wide>
     <form className="stacked-form" onSubmit={async event => {
       event.preventDefault();
-      await create.mutateAsync({ ...form, allergies: form.allergies.split(',').map(item => item.trim()).filter(Boolean), notes: form.notes || undefined, guardianName: form.guardianName || undefined, guardianPhone: form.guardianPhone || undefined });
-      onClose();
+      const result = await create.mutateAsync({ ...form, allergies: form.allergies.split(',').map(item => item.trim()).filter(Boolean), notes: form.notes || undefined, guardianName: form.guardianName || undefined, guardianPhone: form.guardianPhone || undefined, guardianEmail: form.guardianEmail.trim() || undefined });
+      const sent = invitesFrom(result).filter(invite => invite.status !== 'skipped');
+      if (sent.length) setInvites(sent); else onClose();
     }}>
       <div className="form-row">
         <label>First name<input required maxLength={40} value={form.firstName} onChange={event => setForm({ ...form, firstName: event.target.value })}/></label>
@@ -33,6 +45,7 @@ function AddChildModal({ data, onClose }: { data: DashboardData; onClose: () => 
         <label>Guardian name<input maxLength={80} value={form.guardianName} onChange={event => setForm({ ...form, guardianName: event.target.value })}/></label>
         <label>Guardian phone<input maxLength={30} value={form.guardianPhone} onChange={event => setForm({ ...form, guardianPhone: event.target.value })}/></label>
       </div>
+      {invitesOn ? <label>Guardian email (they’ll get an invite to the parent app)<input type="email" maxLength={120} value={form.guardianEmail} onChange={event => setForm({ ...form, guardianEmail: event.target.value })} placeholder="Optional"/></label> : null}
       <div className="form-row">
         <label>Allergies (comma separated)<input value={form.allergies} onChange={event => setForm({ ...form, allergies: event.target.value })} placeholder="Peanuts, Dairy"/></label>
         <label>Care notes<input maxLength={400} value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} placeholder="Loves puzzles and story time"/></label>
@@ -155,6 +168,8 @@ export function ChildrenTab({ data, openAdd, onAddHandled }: { data: DashboardDa
   const [roomFilter, setRoomFilter] = useState('all');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<'profile' | 'medical' | null>(null);
+  const [invitingParent, setInvitingParent] = useState(false);
+  const invitesOn = useInvitesEnabled();
 
   useEffect(() => { if (openAdd) { setAdding(true); onAddHandled(); } }, [openAdd, onAddHandled]);
 
@@ -198,6 +213,14 @@ export function ChildrenTab({ data, openAdd, onAddHandled }: { data: DashboardDa
           <div><small>Authorized pickup</small><b>{selected.authorizedPickup.join(' · ')}</b></div>
           {selected.subsidy ? <div className="full"><small><HandCoins size={11}/> Subsidy funding</small><b><span className="subsidy-pill">{selected.subsidy.program}</span> State pays {formatMoney(selected.subsidy.weeklyRate)}/wk · co-pay {formatMoney(selected.subsidy.weeklyCopay)}/wk{selected.subsidy.caseNumber ? <span className="detail-sub">Case {selected.subsidy.caseNumber}</span> : null}</b></div> : null}
           <div className="full"><small>Care notes</small><p>{selected.notes}</p></div>
+          {invitesOn ? <div className="full family-logins"><small><KeyRound size={11}/> Parent app logins</small>
+            {(data.guardians ?? []).filter(guardian => selected.guardianIds.includes(guardian.id)).map(guardian => <div key={guardian.id} className="family-login-row">
+              <span><b>{guardian.name}</b><span className="detail-sub">{guardian.email}</span></span>
+              <ResendInviteButton userId={guardian.id}/>
+            </div>)}
+            {!selected.guardianIds.length ? <p className="empty-note">No parent can sign in for {selected.firstName} yet.</p> : null}
+            <Button className="button-soft button-compact" onClick={() => setInvitingParent(true)}><UserPlus size={14}/> Invite a parent</Button>
+          </div> : null}
         </div>
 
         <div className="medical-card">
@@ -218,5 +241,6 @@ export function ChildrenTab({ data, openAdd, onAddHandled }: { data: DashboardDa
     {adding ? <AddChildModal data={data} onClose={() => setAdding(false)}/> : null}
     {editing === 'profile' && selected ? <EditProfileModal data={data} child={selected} onClose={() => setEditing(null)}/> : null}
     {editing === 'medical' && selected ? <EditMedicalModal child={selected} onClose={() => setEditing(null)}/> : null}
+    {invitingParent && selected ? <InviteParentModal childId={selected.id} childName={selected.firstName} onClose={() => setInvitingParent(false)}/> : null}
   </>;
 }

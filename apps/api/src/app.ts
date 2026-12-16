@@ -3,13 +3,15 @@ import cors from 'cors';
 import { z } from 'zod';
 import type { Activity, AttendanceStatus, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
 import { weekMondayOf } from '@compass/shared';
-import { allow, authenticate, signUser, type AuthRequest } from './auth';
+import { allow, authenticate, centerScope, type AuthRequest } from './auth';
 import { store, today } from './store';
 import { createThinkificShop, type ShopService } from './thinkific';
-import { createSupabasePersistence, type Persistence } from './persistence';
+import { createMemoryCenters, createSupabasePersistence, type CenterData } from './persistence';
+import { createSupabaseIdentity, type Identity } from './identity';
+import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
-type Broadcast = (event: string, payload: unknown) => void;
-const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
+/** Sends a live update to everyone signed in to one center. */
+type Broadcast = (event: string, payload: unknown, centerId: string) => void;
 const attendanceSchema = z.object({ status: z.enum(['expected', 'present', 'went_home']), signature: z.string().optional() });
 const activitySchema = z.object({ childIds: z.array(z.string()).min(1), type: z.enum(['moment', 'meal', 'nap', 'learning', 'note', 'incident']), title: z.string().min(1).max(80), body: z.string().min(1).max(600), value: z.string().max(80).optional(), mediaUrl: z.string().optional() });
 const messageSchema = z.object({ childId: z.string(), body: z.string().min(1).max(1000) });
@@ -21,8 +23,11 @@ const medicalSchema = z.object({
 const childCreateSchema = z.object({
   firstName: z.string().min(1).max(40), lastName: z.string().min(1).max(40), birthday: z.string().min(4).max(20), classroomId: z.string(),
   guardianName: z.string().max(80).optional(), guardianPhone: z.string().max(30).optional(), allergies: z.array(z.string().max(40)).max(12).optional(),
+  // With an email, the guardian gets a parent account and an invite to sign in.
+  guardianEmail: z.string().trim().email().max(120).optional().or(z.literal('').transform(() => undefined)),
   notes: z.string().max(400).optional(), authorizedPickup: z.array(z.string().max(80)).max(8).optional(),
 });
+const guardianInviteSchema = z.object({ name: z.string().trim().min(1).max(80), email: z.string().trim().email().max(120) });
 const subsidySchema = z.object({ program: z.string().min(1).max(60), caseNumber: z.string().max(40), weeklyRate: z.number().int().min(0).max(10_000_000), weeklyCopay: z.number().int().min(0).max(10_000_000) });
 const childUpdateSchema = z.object({
   firstName: z.string().min(1).max(40).optional(), lastName: z.string().min(1).max(40).optional(), classroomId: z.string().optional(),
@@ -64,8 +69,6 @@ const actionCreateSchema = z.object({ violationId: z.string().optional(), descri
 const actionUpdateSchema = z.object({ status: z.enum(['open', 'in_progress', 'completed', 'verified']) });
 const drillCreateSchema = z.object({ type: z.enum(['fire', 'tornado', 'lockdown', 'evacuation']), date: z.string().min(8).max(10), timeOfDay: z.string().min(1).max(20), durationMinutes: z.number().int().min(1).max(240), participants: z.number().int().min(0).max(500), notes: z.string().max(300).optional() });
 const complianceCheckUpdateSchema = z.object({ status: z.enum(['compliant', 'action_needed', 'pending']) });
-
-const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 // A child is "in someone's care" when the admin runs the center, the teacher
 // covers the child's classroom, or the parent is one of the child's guardians.
@@ -152,6 +155,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>) {
   return {
     center: data.center, classrooms, children, activities: [...activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     messages: [...messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), invoices, curriculum, staff,
+    guardians: isAdmin ? data.users.filter(item => item.role === 'parent') : [],
     enrollments, events: data.events, meals, cacfpClaims, documents, attendanceLog,
     inspections: isAdmin ? data.inspections : [], complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [], correctiveActions: isAdmin ? data.correctiveActions : [],
@@ -169,21 +173,43 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>) {
   };
 }
 
-export function createApp(broadcast: Broadcast = () => undefined, shop: ShopService = createThinkificShop(), persistence: Persistence | undefined = createSupabasePersistence()) {
+export interface AppOptions {
+  /** Where each center's records live. Defaults to Supabase when it is configured, otherwise memory. */
+  data?: CenterData;
+  /** Supabase Auth. Defaults to it when SUPABASE_SERVICE_ROLE_KEY is set. */
+  identity?: Identity;
+  /** Demo sign-in with the shared demo password. Defaults to on in memory mode, or with COMPASS_DEMO_LOGIN=1. */
+  demoLogin?: boolean;
+  /** Anyone may open a new center from the sign-in page. Defaults to on unless COMPASS_OPEN_SIGNUP=0. */
+  openSignup?: boolean;
+  /** The web app's address for invite and reset emails. Defaults to APP_URL, then Vercel's production address. */
+  appUrl?: string;
+}
+
+const envDemo = () => process.env.COMPASS_DEMO_LOGIN === '1';
+
+export function createApp(send: Broadcast = () => undefined, shop: ShopService = createThinkificShop(), options: AppOptions = {}) {
+  const data = options.data ?? createSupabasePersistence(process.env, fetch, { seedDemo: envDemo() }) ?? createMemoryCenters();
+  const identity = 'identity' in options ? options.identity : createSupabaseIdentity();
+  const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
+  const accounts: AccountContext = {
+    data, identity,
+    demoLogin: options.demoLogin ?? (data.kind === 'memory' || envDemo()),
+    openSignup: options.openSignup ?? process.env.COMPASS_OPEN_SIGNUP !== '0',
+    appUrl: req => (configuredUrl ?? `${req.protocol}://${req.get('host')}`).replace(/\/+$/, ''),
+  };
+  // Every live update goes only to the center whose records changed.
+  const broadcast = (event: string, payload: unknown) => send(event, payload, store().center.id);
+
   const app = express();
+  app.set('trust proxy', 1);
   app.use(cors({ origin: true, credentials: true }));
   app.use(express.json({ limit: '6mb' }));
-  if (persistence) app.use(persistence.middleware);
-  // Behind persistence, so a 200 here also means the database answered.
-  app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass', storage: persistence?.kind ?? 'memory' }));
+  app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass', storage: data.kind }));
+  registerAccountRoutes(app, accounts);
+  // Everything after this works on the signed-in user's center only.
+  app.use('/api', centerScope, data.middleware);
 
-  app.post('/api/auth/login', (req, res) => {
-    const body = parseBody(loginSchema, req.body, res);
-    if (!body) return;
-    const user = store().users.find(item => item.email.toLowerCase() === body.email.toLowerCase());
-    if (!user || body.password !== 'demo123') return res.status(401).json({ error: 'invalid_credentials', message: 'That email and password do not match.' });
-    return res.json({ token: signUser(user), user });
-  });
   app.get('/api/auth/me', authenticate, (req: AuthRequest, res) => res.json({ user: req.user }));
   app.get('/api/dashboard', authenticate, (req: AuthRequest, res) => {
     // Recurring billing: with auto-billing on, the week's tuition invoices
@@ -291,7 +317,7 @@ export function createApp(broadcast: Broadcast = () => undefined, shop: ShopServ
     return res.json(invoice);
   });
 
-  app.post('/api/children', authenticate, allow('admin'), (req: AuthRequest, res) => {
+  app.post('/api/children', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
     const body = parseBody(childCreateSchema, req.body, res);
     if (!body) return;
     const classroom = store().classrooms.find(room => room.id === body.classroomId && room.centerId === req.user!.centerId);
@@ -299,7 +325,7 @@ export function createApp(broadcast: Broadcast = () => undefined, shop: ShopServ
     const child: Child = {
       id: uid('child'), centerId: req.user!.centerId, classroomId: classroom.id, guardianIds: [],
       firstName: body.firstName, lastName: body.lastName, birthday: body.birthday, avatar: 'sky',
-      allergies: body.allergies ?? [], notes: body.notes ?? 'New to Bright Path — getting settled in.',
+      allergies: body.allergies ?? [], notes: body.notes ?? `New to ${store().center.name} — getting settled in.`,
       attendanceStatus: 'expected', authorizedPickup: body.authorizedPickup?.length ? body.authorizedPickup : [body.guardianName || 'Guardian'],
       enrolledOn: today(), guardianName: body.guardianName, guardianPhone: body.guardianPhone,
       medical: { physician: '', physicianPhone: '', conditions: body.allergies?.length ? `Allergy: ${body.allergies.join(', ')}` : 'None reported', medications: 'None', lastPhysical: '', immunizations: [], emergencyContacts: body.guardianName ? [{ name: body.guardianName, relation: 'Parent', phone: body.guardianPhone ?? '' }] : [] },
@@ -310,9 +336,38 @@ export function createApp(broadcast: Broadcast = () => undefined, shop: ShopServ
       const due = new Date(); due.setDate(due.getDate() + 14);
       store().invoices.push({ id: uid('invoice'), centerId: req.user!.centerId, guardianId: '', childId: child.id, amount: classroom.rates.registrationFee, dueDate: due.toISOString().slice(0, 10), status: 'due', description: `Registration fee — ${classroom.name}` });
     }
+    let invite: InviteOutcome | undefined;
+    if (body.guardianEmail) {
+      const { user, created } = linkGuardian(child, { name: body.guardianName || 'Parent', email: body.guardianEmail });
+      if (created) invite = await tryInvite(accounts, req, user);
+    }
     broadcast('data:updated', { type: 'child', id: child.id });
-    return res.status(201).json(child);
-  });
+    return res.status(201).json(invite ? { ...child, invites: [invite] } : child);
+  }));
+
+  // Gives a parent a login for a child already on file, and invites them.
+  app.post('/api/children/:childId/guardians', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const body = parseBody(guardianInviteSchema, req.body, res);
+    if (!body) return;
+    const child = store().children.find(item => item.id === req.params.childId && item.centerId === req.user!.centerId);
+    if (!child) return res.status(404).json({ error: 'not_found', message: 'Child not found.' });
+    const existing = store().users.find(item => item.email.toLowerCase() === body.email.toLowerCase());
+    if (existing && existing.role !== 'parent') return res.status(409).json({ error: 'conflict', message: 'That email belongs to a team member, not a parent.' });
+    const { user, created } = linkGuardian(child, body);
+    const invite = created ? await tryInvite(accounts, req, user) : undefined;
+    broadcast('data:updated', { type: 'child', id: child.id });
+    return res.status(201).json({ child, guardian: user, invites: invite ? [invite] : [] });
+  }));
+
+  // Sends a staff member or parent a fresh invite email to set their password.
+  app.post('/api/users/:userId/invite', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const user = store().users.find(item => item.id === req.params.userId && item.centerId === req.user!.centerId);
+    if (!user) return res.status(404).json({ error: 'not_found', message: 'Person not found.' });
+    if (user.id === req.user!.id) return res.status(409).json({ error: 'conflict', message: 'You are already signed in.' });
+    const status = await inviteUser(accounts, req, user);
+    if (status === 'skipped') return res.status(503).json({ error: 'signin_unavailable', message: 'Invites are not set up on this server yet.' });
+    return res.json({ email: user.email, status });
+  }));
 
   app.patch('/api/children/:childId', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
     const body = parseBody(childUpdateSchema, req.body, res);
@@ -363,12 +418,13 @@ export function createApp(broadcast: Broadcast = () => undefined, shop: ShopServ
     return res.status(201).json(application);
   });
 
-  app.patch('/api/enrollments/:enrollmentId', authenticate, allow('admin'), (req: AuthRequest, res) => {
+  app.patch('/api/enrollments/:enrollmentId', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
     const body = parseBody(enrollmentUpdateSchema, req.body, res);
     if (!body) return;
     const application = store().enrollments.find(item => item.id === req.params.enrollmentId && item.centerId === req.user!.centerId);
     if (!application) return res.status(404).json({ error: 'not_found', message: 'Application not found.' });
     if (body.notes !== undefined) application.notes = body.notes;
+    const invites: InviteOutcome[] = [];
     if (body.status && body.status !== application.status) {
       application.status = body.status;
       // Enrolling the family creates a record for every child on the
@@ -391,27 +447,34 @@ export function createApp(broadcast: Broadcast = () => undefined, shop: ShopServ
             const due = new Date(); due.setDate(due.getDate() + 14);
             store().invoices.push({ id: uid('invoice'), centerId: req.user!.centerId, guardianId: '', childId: child.id, amount: room.rates.registrationFee, dueDate: due.toISOString().slice(0, 10), status: 'due', description: `Registration fee — ${room.name}` });
           }
+          // Every guardian with an email gets a parent login for the family's children.
+          for (const guardian of application.guardians) {
+            if (!guardian.email || !z.string().email().safeParse(guardian.email.trim()).success) continue;
+            const { user, created } = linkGuardian(child, { name: guardian.name, email: guardian.email });
+            if (created) invites.push(await tryInvite(accounts, req, user));
+          }
         }
       }
     }
     broadcast('data:updated', { type: 'enrollment', id: application.id });
-    return res.json(application);
-  });
+    return res.json(invites.length ? { ...application, invites } : application);
+  }));
 
-  app.post('/api/staff', authenticate, allow('admin'), (req: AuthRequest, res) => {
+  app.post('/api/staff', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
     const body = parseBody(staffCreateSchema, req.body, res);
     if (!body) return;
     if (store().users.some(user => user.email.toLowerCase() === body.email.toLowerCase())) return res.status(409).json({ error: 'conflict', message: 'A team member with that email already exists.' });
     const member: User = {
       id: uid('user'), centerId: req.user!.centerId, name: body.name, email: body.email, role: 'teacher',
-      avatar: body.name.split(' ').map(part => part[0]).slice(0, 2).join('').toUpperCase(),
+      avatar: initials(body.name),
       classroomIds: body.classroomIds ?? [], childIds: [], title: body.title ?? 'Teacher', phone: body.phone, hiredOn: today(), credentials: body.credentials ?? [],
     };
     store().users.push(member);
     member.classroomIds.forEach(roomId => { const room = store().classrooms.find(item => item.id === roomId); if (room && !room.teacherIds.includes(member.id)) room.teacherIds.push(member.id); });
+    const invite = await tryInvite(accounts, req, member);
     broadcast('data:updated', { type: 'staff', id: member.id });
-    return res.status(201).json(member);
-  });
+    return res.status(201).json({ ...member, invites: [invite] });
+  }));
 
   app.patch('/api/staff/:staffId', authenticate, allow('admin'), (req: AuthRequest, res) => {
     const body = parseBody(staffUpdateSchema, req.body, res);
@@ -658,6 +721,7 @@ export function createApp(broadcast: Broadcast = () => undefined, shop: ShopServ
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found', message: 'That route does not exist.' }));
+  app.use(identityErrors);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error(error);
     res.status(500).json({ error: 'server_error', message: 'Something went wrong. Please try again.' });
