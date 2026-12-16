@@ -108,6 +108,14 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3,.logo-lockup{font-family:'Nunito','DM Sans',san
 .login-button{width:100%;margin-top:6px}
 .demo-key{display:grid;grid-template-columns:1fr auto;gap:7px 12px;margin-top:19px;padding-top:18px;border-top:1px dashed #d8e0e5;font-size:11px;color:#89949c}
 .demo-key span{grid-row:span 2}.demo-key code{font-family:'DM Sans';color:#647584}
+.login-fields{margin-top:18px}
+.login-fields .login-button{margin-top:4px}
+.login-switch{margin:14px 0 0;font-size:13px;color:#647584;text-align:center}
+.text-link{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;font:inherit;font-weight:700;color:#3866c9;cursor:pointer}
+.text-link:hover{text-decoration:underline}
+.form-success{padding:11px 13px;border-radius:12px;background:#dcfce7;color:#166534;font-size:13px;margin:16px 0 4px}
+.set-password-page{grid-template-columns:1fr}
+.set-password-page .login-form-card h2{margin-top:18px}
 .login-doodle{position:absolute;z-index:4;color:rgba(148,178,222,.35);font-size:40px;pointer-events:none}
 .doodle-one{top:7%;left:48%}.doodle-two{bottom:9%;left:45%}.doodle-three{top:9%;right:3%;color:rgba(20,184,166,.25)}
 
@@ -956,3 +964,10 @@ a.button{text-decoration:none}
 .parent-page .shop-hero{padding:18px}
 .parent-page .shop-hero h1{font-size:22px}
 @media (max-width:560px){.shop-grid{grid-template-columns:1fr}.shop-setup{flex-direction:column}}
+
+/* Parent app logins and invites */
+.family-logins{display:grid;gap:8px}
+.family-login-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.family-login-row b{display:block}
+.resend-invite{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.resend-invite small{font-size:11px;color:#647584}

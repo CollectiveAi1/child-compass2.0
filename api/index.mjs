@@ -3,7 +3,7 @@
 // apps/api/src/app.ts
 import express from "express";
 import cors from "cors";
-import { z } from "zod";
+import { z as z2 } from "zod";
 
 // packages/shared/src/index.ts
 function weekMondayOf(date = /* @__PURE__ */ new Date()) {
@@ -16,6 +16,7 @@ function weekMondayOf(date = /* @__PURE__ */ new Date()) {
 import jwt from "jsonwebtoken";
 
 // apps/api/src/store.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 var ago = (minutes) => new Date(Date.now() - minutes * 6e4).toISOString();
 var ahead = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
 var today = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -332,40 +333,82 @@ function createSeedStore() {
   );
   return { center, users, classrooms, children, activities, messages, invoices, curriculum, enrollments, events, meals, cacfpClaims, documents, attendanceLog, inspections, complaints, violations, correctiveActions, drills, complianceChecks, timeEntries };
 }
-var current = createSeedStore();
-var store = () => current;
-function replaceStore(next) {
-  current = next;
-  return current;
+var DEMO_CENTER_ID = "center-1";
+function createCenterStore(center, admin) {
+  return {
+    center,
+    users: [admin],
+    classrooms: [],
+    children: [],
+    activities: [],
+    messages: [],
+    invoices: [],
+    curriculum: [],
+    enrollments: [],
+    events: [],
+    meals: [],
+    cacfpClaims: [],
+    documents: [],
+    attendanceLog: [],
+    inspections: [],
+    complaints: [],
+    violations: [],
+    correctiveActions: [],
+    drills: [],
+    complianceChecks: [],
+    timeEntries: []
+  };
+}
+var scope = new AsyncLocalStorage();
+var demo = createSeedStore();
+var store = () => scope.getStore()?.data ?? demo;
+var demoStore = () => demo;
+function runInCenter(holder, fn) {
+  return scope.run(holder, fn);
 }
 
 // apps/api/src/auth.ts
-var JWT_SECRET = process.env.JWT_SECRET || "compass-demo-secret-change-in-production";
+var DEMO_SECRET = "compass-demo-secret-change-in-production";
+var secret = () => process.env.JWT_SECRET || DEMO_SECRET;
 if (!process.env.JWT_SECRET && process.env.NODE_ENV === "production") {
-  console.warn("JWT_SECRET is not set \u2014 tokens are signed with the built-in demo secret. Set JWT_SECRET in your environment before real use.");
+  console.warn("JWT_SECRET is not set \u2014 tokens are signed with the built-in demo secret, so only demo sign-in is allowed. Set JWT_SECRET before real use.");
 }
+var hasPrivateSecret = () => secret() !== DEMO_SECRET;
 function signUser(user) {
-  return jwt.sign({ sub: user.id, centerId: user.centerId, role: user.role }, JWT_SECRET, { expiresIn: "12h" });
+  return jwt.sign({ sub: user.id, centerId: user.centerId, role: user.role }, secret(), { expiresIn: "12h" });
+}
+function centerFromToken(token) {
+  try {
+    const payload = jwt.verify(token, secret());
+    return typeof payload.centerId === "string" ? payload.centerId : void 0;
+  } catch {
+    return void 0;
+  }
 }
 function userFromToken(token) {
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
+    const payload = jwt.verify(token, secret());
     return store().users.find((item) => item.id === payload.sub && item.centerId === payload.centerId);
   } catch {
     return void 0;
   }
 }
-function authenticate(req, res, next) {
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
+var bearerToken = (req) => req.headers.authorization?.replace(/^Bearer\s+/i, "") || void 0;
+function centerScope(req, res, next) {
+  const token = bearerToken(req);
   if (!token) return res.status(401).json({ error: "unauthorized", message: "Please sign in to continue." });
-  try {
-    const user = userFromToken(token);
-    if (!user) throw new Error("User not found");
-    req.user = user;
-    next();
-  } catch {
-    return res.status(401).json({ error: "unauthorized", message: "Your session has expired. Please sign in again." });
-  }
+  const centerId = centerFromToken(token);
+  if (!centerId) return res.status(401).json({ error: "unauthorized", message: "Your session has expired. Please sign in again." });
+  res.locals.centerId = centerId;
+  next();
+}
+function authenticate(req, res, next) {
+  const token = bearerToken(req);
+  if (!token) return res.status(401).json({ error: "unauthorized", message: "Please sign in to continue." });
+  const user = userFromToken(token);
+  if (!user) return res.status(401).json({ error: "unauthorized", message: "Your session has expired. Please sign in again." });
+  req.user = user;
+  next();
 }
 function allow(...roles) {
   return (req, res, next) => {
@@ -473,6 +516,11 @@ function createThinkificShop(env = process.env, fetchImpl = fetch) {
 }
 
 // apps/api/src/persistence.ts
+var CenterNotFound = class extends Error {
+  constructor(centerId) {
+    super(`Center ${centerId} does not exist.`);
+  }
+};
 var CENTER = "center";
 var ORDER = "__order";
 var COLLECTIONS = Object.keys(createSeedStore()).filter((key) => key !== CENTER);
@@ -521,77 +569,104 @@ function restore(rows) {
   }
   return data;
 }
-function createPersistence(backend) {
-  let baseline = /* @__PURE__ */ new Map();
-  let since = 0;
-  let loaded = false;
-  let queue = Promise.resolve();
-  async function seed() {
+function unavailable(res, end, status = 503, error = "storage_unavailable", message = "The center database could not be reached. Please try again in a moment.") {
+  const body = JSON.stringify({ error, message });
+  res.statusCode = status;
+  res.removeHeader("ETag");
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Length", String(Buffer.byteLength(body)));
+  end(body);
+}
+function signedOut(res) {
+  unavailable(res, (body) => res.end(body), 401, "unauthorized", "Your session has expired. Please sign in again.");
+}
+var toRows = (rows) => [...rows].map(([key, json]) => {
+  const [c, i] = splitKey(key);
+  return { c, i, json };
+});
+function createPersistence(backend, options = {}) {
+  const partitions = /* @__PURE__ */ new Map();
+  const partition = (centerId) => {
+    let found = partitions.get(centerId);
+    if (!found) {
+      found = { data: void 0, baseline: /* @__PURE__ */ new Map(), since: 0, loaded: false, queue: Promise.resolve() };
+      partitions.set(centerId, found);
+    }
+    return found;
+  };
+  function adopt(part, rows, revision, data) {
+    part.baseline = rows;
+    part.since = revision;
+    part.loaded = true;
+    part.data = data;
+  }
+  async function seedDemo(part) {
     const data = createSeedStore();
     const rows = snapshot(data);
-    const result = await backend.commit([...rows].map(([key, json]) => {
-      const [c, i] = splitKey(key);
-      return { c, i, json };
-    }), true);
-    if (!result.applied) return pull();
-    baseline = rows;
-    since = result.revision;
-    loaded = true;
-    replaceStore(data);
+    const result = await backend.commit(DEMO_CENTER_ID, toRows(rows), true);
+    if (!result.applied) return pull(DEMO_CENTER_ID, part);
+    adopt(part, rows, result.revision, data);
   }
-  async function pull() {
-    const { revision, rows } = await backend.sync(since);
-    if (!loaded && revision === 0) return seed();
+  async function pull(centerId, part) {
+    const { revision, rows } = await backend.sync(centerId, part.since);
+    if (revision === 0) {
+      if (centerId === DEMO_CENTER_ID && options.seedDemo && !part.loaded) return seedDemo(part);
+      partitions.delete(centerId);
+      throw new CenterNotFound(centerId);
+    }
     if (rows.length) {
-      const next = loaded ? new Map(baseline) : /* @__PURE__ */ new Map();
+      const next = part.loaded ? new Map(part.baseline) : /* @__PURE__ */ new Map();
       for (const row of rows) {
         const key = rowKey(row.c, row.i);
         if (row.x) next.delete(key);
         else next.set(key, JSON.stringify(row.d));
       }
-      replaceStore(restore(next));
-      baseline = next;
+      part.data = restore(next);
+      part.baseline = next;
     }
-    since = revision;
-    loaded = true;
+    part.since = revision;
+    part.loaded = true;
   }
-  async function push() {
-    const current2 = snapshot(store());
+  async function push(centerId, part) {
+    const current = snapshot(part.data);
     const changes = [];
-    for (const [key, json] of current2) {
-      if (baseline.get(key) !== json) {
+    for (const [key, json] of current) {
+      if (part.baseline.get(key) !== json) {
         const [c, i] = splitKey(key);
         changes.push({ c, i, json });
       }
     }
-    for (const key of baseline.keys()) {
-      if (!current2.has(key)) {
+    for (const key of part.baseline.keys()) {
+      if (!current.has(key)) {
         const [c, i] = splitKey(key);
         changes.push({ c, i, json: null });
       }
     }
     if (!changes.length) return;
     try {
-      const result = await backend.commit(changes);
-      baseline = current2;
-      if (result.previous === since) since = result.revision;
+      const result = await backend.commit(centerId, changes);
+      part.baseline = current;
+      if (result.previous === part.since) part.since = result.revision;
     } catch (error) {
-      replaceStore(restore(baseline));
+      part.data = restore(part.baseline);
       throw error;
     }
   }
-  function unavailable(res, end) {
-    const body = JSON.stringify({ error: "storage_unavailable", message: "The center database could not be reached. Please try again in a moment." });
-    res.statusCode = 503;
-    res.removeHeader("ETag");
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
-    res.setHeader("Content-Length", String(Buffer.byteLength(body)));
-    end(body);
+  function enqueue(centerId, work) {
+    const part = partition(centerId);
+    const run = () => work(part);
+    const next = part.queue.then(run, run);
+    part.queue = next.catch(() => void 0);
+    return next;
   }
-  async function handle(req, res, next) {
+  async function handle(centerId, part, req, res, next) {
     try {
-      await pull();
+      await pull(centerId, part);
     } catch (error) {
+      if (error instanceof CenterNotFound) {
+        signedOut(res);
+        return;
+      }
       console.error("Database sync failed:", error);
       unavailable(res, (body) => res.end(body));
       return;
@@ -605,21 +680,82 @@ function createPersistence(backend) {
       res.end = ((...args) => {
         ending = true;
         res.end = end;
-        push().then(() => end(...args), (error) => {
+        push(centerId, part).then(() => end(...args), (error) => {
           console.error("Database save failed:", error);
           if (res.headersSent) end(...args);
           else unavailable(res, (body) => end(body));
         }).finally(resolve);
         return res;
       });
-      next();
+      runInCenter(part, next);
     });
   }
   return {
     kind: "supabase",
     middleware: (req, res, next) => {
-      const run = () => handle(req, res, next).catch(next);
-      queue = queue.then(run, run);
+      const centerId = String(res.locals.centerId ?? "");
+      if (!centerId) {
+        signedOut(res);
+        return;
+      }
+      void enqueue(centerId, (part) => handle(centerId, part, req, res, next)).catch(next);
+    },
+    async withCenter(centerId, fn) {
+      let result;
+      await enqueue(centerId, async (part) => {
+        await pull(centerId, part);
+        try {
+          result = await runInCenter(part, fn);
+        } catch (error) {
+          part.data = restore(part.baseline);
+          throw error;
+        }
+        await push(centerId, part);
+      });
+      return result;
+    },
+    async createCenter(data) {
+      const rows = snapshot(data);
+      const result = await backend.commit(data.center.id, toRows(rows), true);
+      if (result.applied) adopt(partition(data.center.id), rows, result.revision, data);
+      return result.applied;
+    },
+    member: (authUserId) => backend.member(authUserId),
+    putMember: (member) => backend.putMember(member)
+  };
+}
+function createMemoryCenters() {
+  const centers = /* @__PURE__ */ new Map();
+  const members = /* @__PURE__ */ new Map();
+  const find = (centerId) => centerId === DEMO_CENTER_ID ? demoStore() : centers.get(centerId);
+  return {
+    kind: "memory",
+    middleware: (_req, res, next) => {
+      const data = find(String(res.locals.centerId ?? ""));
+      if (!data) {
+        signedOut(res);
+        return;
+      }
+      runInCenter({ data }, next);
+    },
+    async withCenter(centerId, fn) {
+      const data = find(centerId);
+      if (!data) throw new CenterNotFound(centerId);
+      return runInCenter({ data }, fn);
+    },
+    async createCenter(data) {
+      if (find(data.center.id)) return false;
+      centers.set(data.center.id, data);
+      return true;
+    },
+    async member(authUserId) {
+      return members.get(authUserId);
+    },
+    async putMember(member) {
+      const existing = members.get(member.authUserId);
+      if (existing) return existing.centerId === member.centerId && existing.userId === member.userId;
+      members.set(member.authUserId, member);
+      return true;
     }
   };
 }
@@ -639,15 +775,17 @@ function supabaseBackend(url, publishableKey, storageKey, fetchImpl = fetch) {
   }
   const key = JSON.stringify(storageKey);
   return {
-    sync: (since) => rpc("compass_sync", `{"p_key":${key},"p_since":${since}}`),
+    sync: (centerId, since) => rpc("compass_center_sync", `{"p_key":${key},"p_center":${JSON.stringify(centerId)},"p_since":${since}}`),
     // Record JSON is spliced in as-is rather than parsed and re-serialized.
-    commit: (rows, seed = false) => rpc(
-      "compass_commit",
-      `{"p_key":${key},"p_seed":${seed},"p_rows":[${rows.map((row) => `{"c":${JSON.stringify(row.c)},"i":${JSON.stringify(row.i)},"d":${row.json ?? "null"}}`).join(",")}]}`
-    )
+    commit: (centerId, rows, create = false) => rpc(
+      "compass_center_commit",
+      `{"p_key":${key},"p_center":${JSON.stringify(centerId)},"p_create":${create},"p_rows":[${rows.map((row) => `{"c":${JSON.stringify(row.c)},"i":${JSON.stringify(row.i)},"d":${row.json ?? "null"}}`).join(",")}]}`
+    ),
+    member: async (authUserId) => await rpc("compass_member_get", JSON.stringify({ p_key: storageKey, p_auth_user: authUserId })) ?? void 0,
+    putMember: async (member) => (await rpc("compass_member_put", JSON.stringify({ p_key: storageKey, p_auth_user: member.authUserId, p_center: member.centerId, p_user: member.userId }))).applied
   };
 }
-function createSupabasePersistence(env = process.env, fetchImpl = fetch) {
+function createSupabasePersistence(env = process.env, fetchImpl = fetch, options = {}) {
   const url = env.SUPABASE_URL?.trim().replace(/\/+$/, "");
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY?.trim();
   const storageKey = env.COMPASS_DB_KEY?.trim();
@@ -655,83 +793,319 @@ function createSupabasePersistence(env = process.env, fetchImpl = fetch) {
   if (!url || !publishableKey || !storageKey || !/^https:\/\/[^/]+$/.test(url)) {
     throw new Error("Database settings are incomplete: set SUPABASE_URL (https://\u2026), SUPABASE_PUBLISHABLE_KEY and COMPASS_DB_KEY together.");
   }
-  return createPersistence(supabaseBackend(url, publishableKey, storageKey, fetchImpl));
+  return createPersistence(supabaseBackend(url, publishableKey, storageKey, fetchImpl), options);
+}
+
+// apps/api/src/identity.ts
+var IdentityError = class extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+  status;
+  code;
+};
+var errorCode = (body) => String(body.error_code ?? body.code ?? body.error ?? "");
+var errorText = (body) => String(body.msg ?? body.message ?? body.error_description ?? body.error ?? "");
+function supabaseIdentity(url, publishableKey, serviceKey, fetchImpl = fetch) {
+  async function call(path, init) {
+    const key = init.service ? serviceKey : publishableKey;
+    const response = await fetchImpl(`${url}/auth/v1${path}`, {
+      method: init.method ?? "GET",
+      headers: {
+        apikey: key,
+        // New-style keys (sb_publishable_…, sb_secret_…) go in apikey alone; a
+        // legacy JWT key, or the person's own access token, also as a bearer.
+        ...init.bearer ? { Authorization: `Bearer ${init.bearer}` } : key.startsWith("eyJ") ? { Authorization: `Bearer ${key}` } : {},
+        ...init.body === void 0 ? {} : { "Content-Type": "application/json" }
+      },
+      body: init.body === void 0 ? void 0 : JSON.stringify(init.body),
+      signal: AbortSignal.timeout(8e3)
+    });
+    const body = await response.json().catch(() => ({}));
+    return { status: response.status, ok: response.ok, body };
+  }
+  const asUser = (body) => {
+    const user = body.user ?? body;
+    return typeof user.id === "string" ? { id: user.id, email: String(user.email ?? "") } : void 0;
+  };
+  return {
+    async signIn(email, password) {
+      const result = await call("/token?grant_type=password", { method: "POST", body: { email, password } });
+      if (result.ok) {
+        const user = asUser(result.body);
+        if (user) return { ok: true, user };
+      }
+      if (result.status === 400 || result.status === 401 || result.status === 422) {
+        const code = errorCode(result.body);
+        return { ok: false, reason: code === "email_not_confirmed" ? "unconfirmed" : "invalid" };
+      }
+      throw new Error(`Supabase sign-in failed with ${result.status}: ${errorText(result.body).slice(0, 200)}`);
+    },
+    async userForToken(accessToken) {
+      const result = await call("/user", { bearer: accessToken });
+      return result.ok ? asUser(result.body) : void 0;
+    },
+    async setPassword(accessToken, password) {
+      const result = await call("/user", { method: "PUT", bearer: accessToken, body: { password } });
+      if (result.ok) return;
+      const body = result.body;
+      if (result.status === 401 || result.status === 403) throw new IdentityError("This link has expired. Ask your center for a new invite, or request a new reset email.", 401, "link_expired");
+      if (result.status === 422 || result.status === 400) throw new IdentityError(errorText(body) || "Please choose a stronger password.", 422, errorCode(body) || "weak_password");
+      throw new Error(`Supabase password update failed with ${result.status}: ${errorText(body).slice(0, 200)}`);
+    },
+    async sendPasswordReset(email, redirectTo) {
+      const result = await call(`/recover?redirect_to=${encodeURIComponent(redirectTo)}`, { method: "POST", body: { email } });
+      if (!result.ok && result.status >= 500) throw new Error(`Supabase password reset failed with ${result.status}`);
+    },
+    async invite(email, redirectTo, name) {
+      const result = await call(`/invite?redirect_to=${encodeURIComponent(redirectTo)}`, { method: "POST", service: true, body: { email, data: { name } } });
+      const user = result.ok ? asUser(result.body) : void 0;
+      if (user) return user.id;
+      const body = result.body;
+      if (result.status === 422 || result.status === 400) {
+        const code = errorCode(body);
+        if (code === "email_exists" || /already been registered/i.test(errorText(body))) {
+          throw new IdentityError("That email already has a Child Care Compass account.", 409, "email_exists");
+        }
+        throw new IdentityError(errorText(body) || "That email address could not be invited.", 422, code || "invite_failed");
+      }
+      if (result.status === 429) throw new IdentityError("Too many emails were sent just now. Please try again in a few minutes.", 429, "rate_limited");
+      throw new Error(`Supabase invite failed with ${result.status}: ${errorText(body).slice(0, 200)}`);
+    }
+  };
+}
+function createSupabaseIdentity(env = process.env, fetchImpl = fetch) {
+  const url = env.SUPABASE_URL?.trim().replace(/\/+$/, "");
+  const publishableKey = env.SUPABASE_PUBLISHABLE_KEY?.trim();
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!serviceKey) return void 0;
+  if (!url || !publishableKey || !/^https:\/\/[^/]+$/.test(url)) {
+    throw new Error("Sign-in settings are incomplete: SUPABASE_SERVICE_ROLE_KEY needs SUPABASE_URL (https://\u2026) and SUPABASE_PUBLISHABLE_KEY.");
+  }
+  return supabaseIdentity(url, publishableKey, serviceKey, fetchImpl);
+}
+
+// apps/api/src/accounts.ts
+import { z } from "zod";
+var DEMO_PASSWORD = "demo123";
+var uid = (prefix) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+var initials = (name) => name.split(/\s+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join("").toUpperCase() || "?";
+var asyncRoute = (handler) => (req, res, next) => {
+  handler(req, res, next).catch(next);
+};
+function identityErrors(error, _req, res, next) {
+  if (error instanceof IdentityError) return res.status(error.status).json({ error: error.code, message: error.message });
+  next(error);
+}
+function rateLimit(limit, windowMs) {
+  const hits = /* @__PURE__ */ new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = `${req.ip}|${req.path}`;
+    const entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      if (hits.size > 5e3) {
+        for (const [stale, value] of hits) if (value.resetAt <= now) hits.delete(stale);
+      }
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    entry.count += 1;
+    if (entry.count > limit) {
+      res.setHeader("Retry-After", String(Math.ceil((entry.resetAt - now) / 1e3)));
+      return res.status(429).json({ error: "rate_limited", message: "Too many attempts. Please wait a minute and try again." });
+    }
+    next();
+  };
+}
+async function inviteUser(ctx, req, user) {
+  if (!ctx.identity) return "skipped";
+  const authUserId = await ctx.identity.invite(user.email, `${ctx.appUrl(req)}/`, user.name);
+  const linked = await ctx.data.putMember({ authUserId, centerId: user.centerId, userId: user.id });
+  if (!linked) throw new IdentityError("That email already has a Child Care Compass account with another center or person.", 409, "email_exists");
+  return "sent";
+}
+async function tryInvite(ctx, req, user) {
+  try {
+    return { email: user.email, status: await inviteUser(ctx, req, user) };
+  } catch (error) {
+    if (!(error instanceof IdentityError)) console.error("Invite failed:", error);
+    return { email: user.email, status: "failed", message: error instanceof IdentityError ? error.message : "The invite email could not be sent. Try again from the family file." };
+  }
+}
+function linkGuardian(child, guardian) {
+  const email = guardian.email.trim();
+  let user = store().users.find((item) => item.centerId === child.centerId && item.email.toLowerCase() === email.toLowerCase());
+  const created = !user;
+  if (!user) {
+    user = { id: uid("user"), centerId: child.centerId, name: guardian.name, email, role: "parent", avatar: initials(guardian.name), classroomIds: [], childIds: [] };
+    store().users.push(user);
+  }
+  if (!user.childIds.includes(child.id)) user.childIds.push(child.id);
+  if (!child.guardianIds.includes(user.id)) child.guardianIds.push(user.id);
+  for (const invoice of store().invoices) {
+    if (invoice.childId === child.id && !invoice.guardianId) invoice.guardianId = user.id;
+  }
+  return { user, created };
+}
+var loginSchema = z.object({ email: z.string().trim().email(), password: z.string().min(1).max(200) });
+var forgotSchema = z.object({ email: z.string().trim().email() });
+var acceptSchema = z.object({ accessToken: z.string().min(20).max(4e3), password: z.string().min(8, "Use at least 8 characters for your password.").max(200) });
+var signupSchema = z.object({ centerName: z.string().trim().min(2).max(100), name: z.string().trim().min(1).max(80), email: z.string().trim().email().max(120) });
+function invalid(res, error) {
+  return res.status(400).json({ error: "validation_error", message: error.issues[0]?.message ?? "Please check the form and try again." });
+}
+var badLogin = (res) => res.status(401).json({ error: "invalid_credentials", message: "That email and password do not match." });
+function registerAccountRoutes(app2, ctx) {
+  const realSignIn = () => Boolean(ctx.identity) && hasPrivateSecret();
+  const limited = rateLimit(10, 6e4);
+  app2.get("/api/auth/config", (_req, res) => {
+    const config = { demo: ctx.demoLogin, password: realSignIn(), signup: realSignIn() && ctx.openSignup };
+    res.json(config);
+  });
+  app2.post("/api/auth/login", limited, asyncRoute(async (req, res) => {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const { email, password } = parsed.data;
+    if (ctx.demoLogin) {
+      const demoUser = await ctx.data.withCenter(DEMO_CENTER_ID, () => store().users.find((item) => item.email.toLowerCase() === email.toLowerCase())).catch((error) => {
+        if (error instanceof CenterNotFound) return void 0;
+        throw error;
+      });
+      if (demoUser) return password === DEMO_PASSWORD ? res.json({ token: signUser(demoUser), user: demoUser }) : badLogin(res);
+    }
+    if (!realSignIn()) {
+      return ctx.demoLogin ? badLogin(res) : res.status(503).json({ error: "signin_unavailable", message: "Sign-in is not set up on this server yet." });
+    }
+    const result = await ctx.identity.signIn(email, password);
+    if (!result.ok) {
+      if (result.reason === "unconfirmed") return res.status(403).json({ error: "email_not_confirmed", message: "Please open the invite we emailed you to set your password first." });
+      return badLogin(res);
+    }
+    const member = await ctx.data.member(result.user.id);
+    const user = member && await ctx.data.withCenter(member.centerId, () => store().users.find((item) => item.id === member.userId)).catch((error) => {
+      if (error instanceof CenterNotFound) return void 0;
+      throw error;
+    });
+    if (!user) return res.status(403).json({ error: "no_center", message: "This account is not linked to a center. Ask your center director to invite you." });
+    return res.json({ token: signUser(user), user });
+  }));
+  app2.post("/api/auth/forgot", limited, asyncRoute(async (req, res) => {
+    const parsed = forgotSchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    if (!ctx.identity) return res.status(503).json({ error: "signin_unavailable", message: "Password reset is not set up on this server yet." });
+    await ctx.identity.sendPasswordReset(parsed.data.email, `${ctx.appUrl(req)}/`);
+    return res.json({ message: "If that email has an account, a reset link is on its way." });
+  }));
+  app2.post("/api/auth/accept", limited, asyncRoute(async (req, res) => {
+    const parsed = acceptSchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    if (!realSignIn()) return res.status(503).json({ error: "signin_unavailable", message: "Sign-in is not set up on this server yet." });
+    const authUser = await ctx.identity.userForToken(parsed.data.accessToken);
+    if (!authUser) return res.status(401).json({ error: "link_expired", message: "This link has expired. Ask your center for a new invite, or request a new reset email." });
+    const member = await ctx.data.member(authUser.id);
+    if (!member) return res.status(403).json({ error: "no_center", message: "This account is not linked to a center. Ask your center director to invite you." });
+    await ctx.identity.setPassword(parsed.data.accessToken, parsed.data.password);
+    const user = await ctx.data.withCenter(member.centerId, () => store().users.find((item) => item.id === member.userId)).catch((error) => {
+      if (error instanceof CenterNotFound) return void 0;
+      throw error;
+    });
+    if (!user) return res.status(403).json({ error: "no_center", message: "This account is not linked to a center. Ask your center director to invite you." });
+    return res.json({ token: signUser(user), user });
+  }));
+  app2.post("/api/centers", limited, asyncRoute(async (req, res) => {
+    if (!realSignIn() || !ctx.openSignup) return res.status(403).json({ error: "signup_closed", message: "New centers cannot be opened here yet." });
+    const parsed = signupSchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const { centerName, name, email } = parsed.data;
+    const centerId = uid("center");
+    const admin = { id: uid("user"), centerId, name, email, role: "admin", avatar: initials(name), classroomIds: [], childIds: [], title: "Director", hiredOn: today(), credentials: [] };
+    const authUserId = await ctx.identity.invite(email, `${ctx.appUrl(req)}/`, name);
+    if (await ctx.data.member(authUserId)) throw new IdentityError("That email already has a Child Care Compass account.", 409, "email_exists");
+    const created = await ctx.data.createCenter(createCenterStore({ id: centerId, name: centerName, address: "", phone: "", license: "", capacity: 0, autoWeeklyBilling: false }, admin));
+    if (!created) throw new Error("Center id collision");
+    await ctx.data.putMember({ authUserId, centerId, userId: admin.id });
+    return res.status(201).json({ message: `We sent an email to ${email}. Open it to set your password and sign in.` });
+  }));
 }
 
 // apps/api/src/app.ts
-var loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
-var attendanceSchema = z.object({ status: z.enum(["expected", "present", "went_home"]), signature: z.string().optional() });
-var activitySchema = z.object({ childIds: z.array(z.string()).min(1), type: z.enum(["moment", "meal", "nap", "learning", "note", "incident"]), title: z.string().min(1).max(80), body: z.string().min(1).max(600), value: z.string().max(80).optional(), mediaUrl: z.string().optional() });
-var messageSchema = z.object({ childId: z.string(), body: z.string().min(1).max(1e3) });
-var immunizationSchema = z.object({ name: z.string().min(1).max(60), date: z.string(), status: z.enum(["complete", "due", "overdue"]) });
-var medicalSchema = z.object({
-  physician: z.string().max(80),
-  physicianPhone: z.string().max(30),
-  conditions: z.string().max(400),
-  medications: z.string().max(400),
-  lastPhysical: z.string().max(20),
-  immunizations: z.array(immunizationSchema).max(30),
-  emergencyContacts: z.array(z.object({ name: z.string().min(1).max(80), relation: z.string().max(40), phone: z.string().max(30) })).max(10)
+var attendanceSchema = z2.object({ status: z2.enum(["expected", "present", "went_home"]), signature: z2.string().optional() });
+var activitySchema = z2.object({ childIds: z2.array(z2.string()).min(1), type: z2.enum(["moment", "meal", "nap", "learning", "note", "incident"]), title: z2.string().min(1).max(80), body: z2.string().min(1).max(600), value: z2.string().max(80).optional(), mediaUrl: z2.string().optional() });
+var messageSchema = z2.object({ childId: z2.string(), body: z2.string().min(1).max(1e3) });
+var immunizationSchema = z2.object({ name: z2.string().min(1).max(60), date: z2.string(), status: z2.enum(["complete", "due", "overdue"]) });
+var medicalSchema = z2.object({
+  physician: z2.string().max(80),
+  physicianPhone: z2.string().max(30),
+  conditions: z2.string().max(400),
+  medications: z2.string().max(400),
+  lastPhysical: z2.string().max(20),
+  immunizations: z2.array(immunizationSchema).max(30),
+  emergencyContacts: z2.array(z2.object({ name: z2.string().min(1).max(80), relation: z2.string().max(40), phone: z2.string().max(30) })).max(10)
 });
-var childCreateSchema = z.object({
-  firstName: z.string().min(1).max(40),
-  lastName: z.string().min(1).max(40),
-  birthday: z.string().min(4).max(20),
-  classroomId: z.string(),
-  guardianName: z.string().max(80).optional(),
-  guardianPhone: z.string().max(30).optional(),
-  allergies: z.array(z.string().max(40)).max(12).optional(),
-  notes: z.string().max(400).optional(),
-  authorizedPickup: z.array(z.string().max(80)).max(8).optional()
+var childCreateSchema = z2.object({
+  firstName: z2.string().min(1).max(40),
+  lastName: z2.string().min(1).max(40),
+  birthday: z2.string().min(4).max(20),
+  classroomId: z2.string(),
+  guardianName: z2.string().max(80).optional(),
+  guardianPhone: z2.string().max(30).optional(),
+  allergies: z2.array(z2.string().max(40)).max(12).optional(),
+  // With an email, the guardian gets a parent account and an invite to sign in.
+  guardianEmail: z2.string().trim().email().max(120).optional().or(z2.literal("").transform(() => void 0)),
+  notes: z2.string().max(400).optional(),
+  authorizedPickup: z2.array(z2.string().max(80)).max(8).optional()
 });
-var subsidySchema = z.object({ program: z.string().min(1).max(60), caseNumber: z.string().max(40), weeklyRate: z.number().int().min(0).max(1e7), weeklyCopay: z.number().int().min(0).max(1e7) });
-var childUpdateSchema = z.object({
-  firstName: z.string().min(1).max(40).optional(),
-  lastName: z.string().min(1).max(40).optional(),
-  classroomId: z.string().optional(),
-  guardianName: z.string().max(80).optional(),
-  guardianPhone: z.string().max(30).optional(),
-  allergies: z.array(z.string().max(40)).max(12).optional(),
-  notes: z.string().max(400).optional(),
-  authorizedPickup: z.array(z.string().max(80)).max(8).optional(),
+var guardianInviteSchema = z2.object({ name: z2.string().trim().min(1).max(80), email: z2.string().trim().email().max(120) });
+var subsidySchema = z2.object({ program: z2.string().min(1).max(60), caseNumber: z2.string().max(40), weeklyRate: z2.number().int().min(0).max(1e7), weeklyCopay: z2.number().int().min(0).max(1e7) });
+var childUpdateSchema = z2.object({
+  firstName: z2.string().min(1).max(40).optional(),
+  lastName: z2.string().min(1).max(40).optional(),
+  classroomId: z2.string().optional(),
+  guardianName: z2.string().max(80).optional(),
+  guardianPhone: z2.string().max(30).optional(),
+  allergies: z2.array(z2.string().max(40)).max(12).optional(),
+  notes: z2.string().max(400).optional(),
+  authorizedPickup: z2.array(z2.string().max(80)).max(8).optional(),
   medical: medicalSchema.optional(),
   // null clears the subsidy and returns the child to the classroom rate.
   subsidy: subsidySchema.nullable().optional()
 });
-var enrollmentChildSchema = z.object({ name: z.string().min(1).max(80), birthday: z.string().min(4).max(20), classroomId: z.string() });
-var enrollmentGuardianSchema = z.object({ name: z.string().min(1).max(80), relationship: z.string().min(1).max(40), phone: z.string().max(30), email: z.string().max(120).optional(), workAddress: z.string().max(160).optional() });
-var enrollmentCreateSchema = z.object({
-  homeAddress: z.string().max(160),
-  guardians: z.array(enrollmentGuardianSchema).min(1).max(4),
-  children: z.array(enrollmentChildSchema).min(1).max(8),
-  requestedStart: z.string().max(20),
-  notes: z.string().max(400).optional()
+var enrollmentChildSchema = z2.object({ name: z2.string().min(1).max(80), birthday: z2.string().min(4).max(20), classroomId: z2.string() });
+var enrollmentGuardianSchema = z2.object({ name: z2.string().min(1).max(80), relationship: z2.string().min(1).max(40), phone: z2.string().max(30), email: z2.string().max(120).optional(), workAddress: z2.string().max(160).optional() });
+var enrollmentCreateSchema = z2.object({
+  homeAddress: z2.string().max(160),
+  guardians: z2.array(enrollmentGuardianSchema).min(1).max(4),
+  children: z2.array(enrollmentChildSchema).min(1).max(8),
+  requestedStart: z2.string().max(20),
+  notes: z2.string().max(400).optional()
 });
-var enrollmentUpdateSchema = z.object({ status: z.enum(["inquiry", "toured", "waitlist", "approved", "enrolled", "declined"]).optional(), notes: z.string().max(400).optional() });
-var credentialSchema = z.object({ name: z.string().min(1).max(80), issued: z.string().max(20), expires: z.string().max(20) });
-var staffCreateSchema = z.object({ name: z.string().min(1).max(80), email: z.string().email(), title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(12).optional() });
-var staffUpdateSchema = z.object({ title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(12).optional() });
-var mealSchema = z.object({ date: z.string().min(8).max(10), meal: z.enum(["breakfast", "lunch", "snack"]), childCount: z.number().int().min(0).max(500), adultCount: z.number().int().min(0).max(100) });
-var eventSchema = z.object({ title: z.string().min(1).max(120), date: z.string().min(8).max(10), time: z.string().max(40).optional(), detail: z.string().max(300).optional(), attendees: z.number().int().min(0).max(1e3).optional() });
-var documentSchema = z.object({ name: z.string().min(1).max(120), category: z.enum(["attendance", "financial", "medical", "enrollment", "licensing", "curriculum", "other"]), contentType: z.string().min(1).max(100), size: z.number().int().min(0), dataUrl: z.string().startsWith("data:").max(42e5) });
-var centerSchema = z.object({ name: z.string().min(1).max(100).optional(), address: z.string().max(160).optional(), phone: z.string().max(30).optional(), license: z.string().max(40).optional(), capacity: z.number().int().min(1).max(500).optional(), autoWeeklyBilling: z.boolean().optional() });
-var ratesSchema = z.object({ registrationFee: z.number().int().min(0).max(1e7), weeklyTuition: z.number().int().min(0).max(1e7), lateFee: z.number().int().min(0).max(1e7), miscFee: z.number().int().min(0).max(1e7) });
-var classroomCreateSchema = z.object({ name: z.string().min(1).max(60), ageRange: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100), ratioLimit: z.number().int().min(1).max(30), rates: ratesSchema });
-var classroomUpdateSchema = z.object({ name: z.string().min(1).max(60).optional(), ageRange: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100).optional(), ratioLimit: z.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
-var invoiceCreateSchema = z.object({ childId: z.string(), amount: z.number().int().min(1).max(1e7), dueDate: z.string().min(8).max(10), description: z.string().min(1).max(120) });
-var timeEntrySchema = z.object({ userId: z.string(), clockIn: z.string().datetime({ offset: true }), clockOut: z.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
-var recordPaymentSchema = z.object({ method: z.string().min(1).max(60), reference: z.string().max(60).optional(), amount: z.number().int().min(1).max(1e7).optional() });
-var inspectionCreateSchema = z.object({ date: z.string().min(8).max(10), type: z.enum(["annual", "renewal", "monitoring", "follow_up", "complaint"]), inspector: z.string().min(1).max(80), status: z.enum(["scheduled", "passed", "findings", "failed"]), findings: z.number().int().min(0).max(200), notes: z.string().max(500) });
+var enrollmentUpdateSchema = z2.object({ status: z2.enum(["inquiry", "toured", "waitlist", "approved", "enrolled", "declined"]).optional(), notes: z2.string().max(400).optional() });
+var credentialSchema = z2.object({ name: z2.string().min(1).max(80), issued: z2.string().max(20), expires: z2.string().max(20) });
+var staffCreateSchema = z2.object({ name: z2.string().min(1).max(80), email: z2.string().email(), title: z2.string().max(60).optional(), phone: z2.string().max(30).optional(), classroomIds: z2.array(z2.string()).max(6).optional(), credentials: z2.array(credentialSchema).max(12).optional() });
+var staffUpdateSchema = z2.object({ title: z2.string().max(60).optional(), phone: z2.string().max(30).optional(), classroomIds: z2.array(z2.string()).max(6).optional(), credentials: z2.array(credentialSchema).max(12).optional() });
+var mealSchema = z2.object({ date: z2.string().min(8).max(10), meal: z2.enum(["breakfast", "lunch", "snack"]), childCount: z2.number().int().min(0).max(500), adultCount: z2.number().int().min(0).max(100) });
+var eventSchema = z2.object({ title: z2.string().min(1).max(120), date: z2.string().min(8).max(10), time: z2.string().max(40).optional(), detail: z2.string().max(300).optional(), attendees: z2.number().int().min(0).max(1e3).optional() });
+var documentSchema = z2.object({ name: z2.string().min(1).max(120), category: z2.enum(["attendance", "financial", "medical", "enrollment", "licensing", "curriculum", "other"]), contentType: z2.string().min(1).max(100), size: z2.number().int().min(0), dataUrl: z2.string().startsWith("data:").max(42e5) });
+var centerSchema = z2.object({ name: z2.string().min(1).max(100).optional(), address: z2.string().max(160).optional(), phone: z2.string().max(30).optional(), license: z2.string().max(40).optional(), capacity: z2.number().int().min(1).max(500).optional(), autoWeeklyBilling: z2.boolean().optional() });
+var ratesSchema = z2.object({ registrationFee: z2.number().int().min(0).max(1e7), weeklyTuition: z2.number().int().min(0).max(1e7), lateFee: z2.number().int().min(0).max(1e7), miscFee: z2.number().int().min(0).max(1e7) });
+var classroomCreateSchema = z2.object({ name: z2.string().min(1).max(60), ageRange: z2.string().min(1).max(40), color: z2.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z2.number().int().min(1).max(100), ratioLimit: z2.number().int().min(1).max(30), rates: ratesSchema });
+var classroomUpdateSchema = z2.object({ name: z2.string().min(1).max(60).optional(), ageRange: z2.string().min(1).max(40).optional(), color: z2.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z2.number().int().min(1).max(100).optional(), ratioLimit: z2.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
+var invoiceCreateSchema = z2.object({ childId: z2.string(), amount: z2.number().int().min(1).max(1e7), dueDate: z2.string().min(8).max(10), description: z2.string().min(1).max(120) });
+var timeEntrySchema = z2.object({ userId: z2.string(), clockIn: z2.string().datetime({ offset: true }), clockOut: z2.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
+var recordPaymentSchema = z2.object({ method: z2.string().min(1).max(60), reference: z2.string().max(60).optional(), amount: z2.number().int().min(1).max(1e7).optional() });
+var inspectionCreateSchema = z2.object({ date: z2.string().min(8).max(10), type: z2.enum(["annual", "renewal", "monitoring", "follow_up", "complaint"]), inspector: z2.string().min(1).max(80), status: z2.enum(["scheduled", "passed", "findings", "failed"]), findings: z2.number().int().min(0).max(200), notes: z2.string().max(500) });
 var inspectionUpdateSchema = inspectionCreateSchema.partial();
-var complaintCreateSchema = z.object({ receivedOn: z.string().min(8).max(10), source: z.enum(["parent", "staff", "anonymous", "state"]), summary: z.string().min(1).max(500) });
-var complaintUpdateSchema = z.object({ status: z.enum(["open", "investigating", "resolved", "unfounded"]).optional(), resolution: z.string().max(500).optional() });
-var violationCreateSchema = z.object({ code: z.string().min(1).max(40), description: z.string().min(1).max(400), severity: z.enum(["low", "moderate", "serious"]), citedOn: z.string().min(8).max(10), inspectionId: z.string().optional() });
-var violationUpdateSchema = z.object({ status: z.enum(["open", "corrected", "verified"]) });
-var actionCreateSchema = z.object({ violationId: z.string().optional(), description: z.string().min(1).max(400), assignedTo: z.string().min(1).max(80), dueDate: z.string().min(8).max(10) });
-var actionUpdateSchema = z.object({ status: z.enum(["open", "in_progress", "completed", "verified"]) });
-var drillCreateSchema = z.object({ type: z.enum(["fire", "tornado", "lockdown", "evacuation"]), date: z.string().min(8).max(10), timeOfDay: z.string().min(1).max(20), durationMinutes: z.number().int().min(1).max(240), participants: z.number().int().min(0).max(500), notes: z.string().max(300).optional() });
-var complianceCheckUpdateSchema = z.object({ status: z.enum(["compliant", "action_needed", "pending"]) });
-var uid = (prefix) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+var complaintCreateSchema = z2.object({ receivedOn: z2.string().min(8).max(10), source: z2.enum(["parent", "staff", "anonymous", "state"]), summary: z2.string().min(1).max(500) });
+var complaintUpdateSchema = z2.object({ status: z2.enum(["open", "investigating", "resolved", "unfounded"]).optional(), resolution: z2.string().max(500).optional() });
+var violationCreateSchema = z2.object({ code: z2.string().min(1).max(40), description: z2.string().min(1).max(400), severity: z2.enum(["low", "moderate", "serious"]), citedOn: z2.string().min(8).max(10), inspectionId: z2.string().optional() });
+var violationUpdateSchema = z2.object({ status: z2.enum(["open", "corrected", "verified"]) });
+var actionCreateSchema = z2.object({ violationId: z2.string().optional(), description: z2.string().min(1).max(400), assignedTo: z2.string().min(1).max(80), dueDate: z2.string().min(8).max(10) });
+var actionUpdateSchema = z2.object({ status: z2.enum(["open", "in_progress", "completed", "verified"]) });
+var drillCreateSchema = z2.object({ type: z2.enum(["fire", "tornado", "lockdown", "evacuation"]), date: z2.string().min(8).max(10), timeOfDay: z2.string().min(1).max(20), durationMinutes: z2.number().int().min(1).max(240), participants: z2.number().int().min(0).max(500), notes: z2.string().max(300).optional() });
+var complianceCheckUpdateSchema = z2.object({ status: z2.enum(["compliant", "action_needed", "pending"]) });
 function inCareOf(user, child) {
   if (user.role === "admin") return true;
   if (user.role === "teacher") return user.classroomIds.includes(child.classroomId);
@@ -809,6 +1183,7 @@ function scopedDashboard(user) {
     invoices,
     curriculum,
     staff,
+    guardians: isAdmin ? data.users.filter((item) => item.role === "parent") : [],
     enrollments,
     events: data.events,
     meals,
@@ -834,19 +1209,26 @@ function scopedDashboard(user) {
     }
   };
 }
-function createApp(broadcast = () => void 0, shop = createThinkificShop(), persistence = createSupabasePersistence()) {
+var envDemo = () => process.env.COMPASS_DEMO_LOGIN === "1";
+function createApp(send = () => void 0, shop = createThinkificShop(), options = {}) {
+  const data = options.data ?? createSupabasePersistence(process.env, fetch, { seedDemo: envDemo() }) ?? createMemoryCenters();
+  const identity = "identity" in options ? options.identity : createSupabaseIdentity();
+  const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : void 0);
+  const accounts = {
+    data,
+    identity,
+    demoLogin: options.demoLogin ?? (data.kind === "memory" || envDemo()),
+    openSignup: options.openSignup ?? process.env.COMPASS_OPEN_SIGNUP !== "0",
+    appUrl: (req) => (configuredUrl ?? `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "")
+  };
+  const broadcast = (event, payload) => send(event, payload, store().center.id);
   const app2 = express();
+  app2.set("trust proxy", 1);
   app2.use(cors({ origin: true, credentials: true }));
   app2.use(express.json({ limit: "6mb" }));
-  if (persistence) app2.use(persistence.middleware);
-  app2.get("/api/health", (_req, res) => res.json({ status: "ok", service: "Child Care Compass", storage: persistence?.kind ?? "memory" }));
-  app2.post("/api/auth/login", (req, res) => {
-    const body = parseBody(loginSchema, req.body, res);
-    if (!body) return;
-    const user = store().users.find((item) => item.email.toLowerCase() === body.email.toLowerCase());
-    if (!user || body.password !== "demo123") return res.status(401).json({ error: "invalid_credentials", message: "That email and password do not match." });
-    return res.json({ token: signUser(user), user });
-  });
+  app2.get("/api/health", (_req, res) => res.json({ status: "ok", service: "Child Care Compass", storage: data.kind }));
+  registerAccountRoutes(app2, accounts);
+  app2.use("/api", centerScope, data.middleware);
   app2.get("/api/auth/me", authenticate, (req, res) => res.json({ user: req.user }));
   app2.get("/api/dashboard", authenticate, (req, res) => {
     if (store().center.autoWeeklyBilling) {
@@ -947,7 +1329,7 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
     broadcast("invoice:updated", invoice);
     return res.json(invoice);
   });
-  app2.post("/api/children", authenticate, allow("admin"), (req, res) => {
+  app2.post("/api/children", authenticate, allow("admin"), asyncRoute(async (req, res) => {
     const body = parseBody(childCreateSchema, req.body, res);
     if (!body) return;
     const classroom = store().classrooms.find((room) => room.id === body.classroomId && room.centerId === req.user.centerId);
@@ -962,7 +1344,7 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
       birthday: body.birthday,
       avatar: "sky",
       allergies: body.allergies ?? [],
-      notes: body.notes ?? "New to Bright Path \u2014 getting settled in.",
+      notes: body.notes ?? `New to ${store().center.name} \u2014 getting settled in.`,
       attendanceStatus: "expected",
       authorizedPickup: body.authorizedPickup?.length ? body.authorizedPickup : [body.guardianName || "Guardian"],
       enrolledOn: today(),
@@ -976,9 +1358,34 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
       due.setDate(due.getDate() + 14);
       store().invoices.push({ id: uid("invoice"), centerId: req.user.centerId, guardianId: "", childId: child.id, amount: classroom.rates.registrationFee, dueDate: due.toISOString().slice(0, 10), status: "due", description: `Registration fee \u2014 ${classroom.name}` });
     }
+    let invite;
+    if (body.guardianEmail) {
+      const { user, created } = linkGuardian(child, { name: body.guardianName || "Parent", email: body.guardianEmail });
+      if (created) invite = await tryInvite(accounts, req, user);
+    }
     broadcast("data:updated", { type: "child", id: child.id });
-    return res.status(201).json(child);
-  });
+    return res.status(201).json(invite ? { ...child, invites: [invite] } : child);
+  }));
+  app2.post("/api/children/:childId/guardians", authenticate, allow("admin"), asyncRoute(async (req, res) => {
+    const body = parseBody(guardianInviteSchema, req.body, res);
+    if (!body) return;
+    const child = store().children.find((item) => item.id === req.params.childId && item.centerId === req.user.centerId);
+    if (!child) return res.status(404).json({ error: "not_found", message: "Child not found." });
+    const existing = store().users.find((item) => item.email.toLowerCase() === body.email.toLowerCase());
+    if (existing && existing.role !== "parent") return res.status(409).json({ error: "conflict", message: "That email belongs to a team member, not a parent." });
+    const { user, created } = linkGuardian(child, body);
+    const invite = created ? await tryInvite(accounts, req, user) : void 0;
+    broadcast("data:updated", { type: "child", id: child.id });
+    return res.status(201).json({ child, guardian: user, invites: invite ? [invite] : [] });
+  }));
+  app2.post("/api/users/:userId/invite", authenticate, allow("admin"), asyncRoute(async (req, res) => {
+    const user = store().users.find((item) => item.id === req.params.userId && item.centerId === req.user.centerId);
+    if (!user) return res.status(404).json({ error: "not_found", message: "Person not found." });
+    if (user.id === req.user.id) return res.status(409).json({ error: "conflict", message: "You are already signed in." });
+    const status = await inviteUser(accounts, req, user);
+    if (status === "skipped") return res.status(503).json({ error: "signin_unavailable", message: "Invites are not set up on this server yet." });
+    return res.json({ email: user.email, status });
+  }));
   app2.patch("/api/children/:childId", authenticate, allow("admin", "teacher"), (req, res) => {
     const body = parseBody(childUpdateSchema, req.body, res);
     if (!body) return;
@@ -1022,12 +1429,13 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
     broadcast("data:updated", { type: "enrollment", id: application.id });
     return res.status(201).json(application);
   });
-  app2.patch("/api/enrollments/:enrollmentId", authenticate, allow("admin"), (req, res) => {
+  app2.patch("/api/enrollments/:enrollmentId", authenticate, allow("admin"), asyncRoute(async (req, res) => {
     const body = parseBody(enrollmentUpdateSchema, req.body, res);
     if (!body) return;
     const application = store().enrollments.find((item) => item.id === req.params.enrollmentId && item.centerId === req.user.centerId);
     if (!application) return res.status(404).json({ error: "not_found", message: "Application not found." });
     if (body.notes !== void 0) application.notes = body.notes;
+    const invites = [];
     if (body.status && body.status !== application.status) {
       application.status = body.status;
       if (body.status === "enrolled") {
@@ -1059,13 +1467,18 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
             due.setDate(due.getDate() + 14);
             store().invoices.push({ id: uid("invoice"), centerId: req.user.centerId, guardianId: "", childId: child.id, amount: room.rates.registrationFee, dueDate: due.toISOString().slice(0, 10), status: "due", description: `Registration fee \u2014 ${room.name}` });
           }
+          for (const guardian of application.guardians) {
+            if (!guardian.email || !z2.string().email().safeParse(guardian.email.trim()).success) continue;
+            const { user, created } = linkGuardian(child, { name: guardian.name, email: guardian.email });
+            if (created) invites.push(await tryInvite(accounts, req, user));
+          }
         }
       }
     }
     broadcast("data:updated", { type: "enrollment", id: application.id });
-    return res.json(application);
-  });
-  app2.post("/api/staff", authenticate, allow("admin"), (req, res) => {
+    return res.json(invites.length ? { ...application, invites } : application);
+  }));
+  app2.post("/api/staff", authenticate, allow("admin"), asyncRoute(async (req, res) => {
     const body = parseBody(staffCreateSchema, req.body, res);
     if (!body) return;
     if (store().users.some((user) => user.email.toLowerCase() === body.email.toLowerCase())) return res.status(409).json({ error: "conflict", message: "A team member with that email already exists." });
@@ -1075,7 +1488,7 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
       name: body.name,
       email: body.email,
       role: "teacher",
-      avatar: body.name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase(),
+      avatar: initials(body.name),
       classroomIds: body.classroomIds ?? [],
       childIds: [],
       title: body.title ?? "Teacher",
@@ -1088,9 +1501,10 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
       const room = store().classrooms.find((item) => item.id === roomId);
       if (room && !room.teacherIds.includes(member.id)) room.teacherIds.push(member.id);
     });
+    const invite = await tryInvite(accounts, req, member);
     broadcast("data:updated", { type: "staff", id: member.id });
-    return res.status(201).json(member);
-  });
+    return res.status(201).json({ ...member, invites: [invite] });
+  }));
   app2.patch("/api/staff/:staffId", authenticate, allow("admin"), (req, res) => {
     const body = parseBody(staffUpdateSchema, req.body, res);
     if (!body) return;
@@ -1314,6 +1728,7 @@ function createApp(broadcast = () => void 0, shop = createThinkificShop(), persi
     return res.json(store().center);
   });
   app2.use("/api", (_req, res) => res.status(404).json({ error: "not_found", message: "That route does not exist." }));
+  app2.use(identityErrors);
   app2.use((error, _req, res, _next) => {
     console.error(error);
     res.status(500).json({ error: "server_error", message: "Something went wrong. Please try again." });

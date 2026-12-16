@@ -23,6 +23,23 @@ export interface User {
   credentials?: StaffCredential[];
 }
 
+/** Which ways in the sign-in page offers, from GET /api/auth/config. */
+export interface AuthConfig {
+  /** Demo accounts with the shared demo password. */
+  demo: boolean;
+  /** Real accounts: email and password, invites and password reset. */
+  password: boolean;
+  /** Anyone may open a new center from the sign-in page. */
+  signup: boolean;
+}
+
+/** One invite email sent (or not) as part of adding staff or a parent. */
+export interface InviteResult {
+  email: string;
+  status: 'sent' | 'skipped' | 'failed';
+  message?: string;
+}
+
 export interface Center {
   id: string;
   name: string;
@@ -371,6 +388,8 @@ export interface DashboardData {
   invoices: Invoice[];
   curriculum: Curriculum[];
   staff: User[];
+  /** Parent logins (directors only), to show and re-invite them on each child. */
+  guardians?: User[];
   enrollments: EnrollmentApplication[];
   events: CenterEvent[];
   meals: MealRecord[];

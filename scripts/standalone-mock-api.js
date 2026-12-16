@@ -114,6 +114,7 @@
       return json({ token: `demo-token-${user.id}`, user });
     }
     if (path === '/health') return json({ status: 'ok', service: 'Child Compass (standalone demo)', storage: 'browser' });
+    if (path === '/auth/config') return json({ demo: true, password: false, signup: false });
     const user = userFromToken(headers);
     if (!user) return json({ error: 'unauthorized', message: 'Please sign in to continue.' }, 401);
 

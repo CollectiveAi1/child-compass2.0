@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { CheckCircle2, ClipboardList, Download, Hourglass, Plus, Printer, Trash2, UserPlus, Users } from 'lucide-react';
-import type { DashboardData, EnrollmentApplication, EnrollmentChild, EnrollmentGuardian, EnrollmentStatus } from '@compass/shared';
+import type { DashboardData, EnrollmentApplication, EnrollmentChild, EnrollmentGuardian, EnrollmentStatus, InviteResult } from '@compass/shared';
 import { childAge, primaryGuardian } from '@compass/shared';
 import { Button, Modal } from '../../components/ui';
 import { useAddEnrollment, useAddEnrollmentChild, useAddEnrollmentGuardian, useUpdateEnrollment } from '../../hooks/useCompass';
 import { downloadCsv, printReport } from '../../lib/reports';
 import { enrollmentReport } from './reportDefs';
 import { fmtShortDate, roomName, SectionHead, StatCard, todayIso } from './common';
+import { InviteNotice, invitesFrom } from './invites';
 
 const STATUS_FLOW: EnrollmentStatus[] = ['inquiry', 'toured', 'waitlist', 'approved', 'enrolled', 'declined'];
 const STATUS_LABEL: Record<EnrollmentStatus, string> = { inquiry: 'New inquiry', toured: 'Toured', waitlist: 'Waitlist', approved: 'Approved', enrolled: 'Enrolled', declined: 'Declined' };
@@ -113,6 +114,11 @@ export function EnrollmentTab({ data }: { data: DashboardData }) {
   const [addingChildTo, setAddingChildTo] = useState<EnrollmentApplication | null>(null);
   const [addingGuardianTo, setAddingGuardianTo] = useState<EnrollmentApplication | null>(null);
   const update = useUpdateEnrollment();
+  const [enrollInvites, setEnrollInvites] = useState<InviteResult[] | null>(null);
+  const enroll = async (application: EnrollmentApplication) => {
+    const sent = invitesFrom(await update.mutateAsync({ enrollmentId: application.id, status: 'enrolled' })).filter(invite => invite.status !== 'skipped');
+    if (sent.length) setEnrollInvites(sent);
+  };
   const open = data.enrollments.filter(application => !['enrolled', 'declined'].includes(application.status));
   const childrenInPipeline = open.reduce((sum, application) => sum + application.children.length, 0);
   const report = () => enrollmentReport(data);
@@ -156,7 +162,7 @@ export function EnrollmentTab({ data }: { data: DashboardData }) {
                 <Button className="button-soft button-compact" disabled={application.guardians.length >= 4} onClick={() => setAddingGuardianTo(application)}><Plus size={14}/> Add guardian</Button>
               </> : null}
               {application.status === 'approved'
-                ? <Button className="button-teal button-compact" disabled={update.isPending} onClick={() => update.mutate({ enrollmentId: application.id, status: 'enrolled' })}>Enroll {application.children.length > 1 ? `all ${application.children.length}` : ''}</Button>
+                ? <Button className="button-teal button-compact" disabled={update.isPending} onClick={() => void enroll(application)}>Enroll {application.children.length > 1 ? `all ${application.children.length}` : ''}</Button>
                 : application.status === 'enrolled' ? <span className="enrolled-check"><CheckCircle2 size={15}/> Enrolled</span> : null}
             </div></td>
           </tr>; })}</tbody>
@@ -166,5 +172,9 @@ export function EnrollmentTab({ data }: { data: DashboardData }) {
     {adding ? <NewApplicationModal data={data} onClose={() => setAdding(false)}/> : null}
     {addingChildTo ? <AddChildModal data={data} application={addingChildTo} onClose={() => setAddingChildTo(null)}/> : null}
     {addingGuardianTo ? <AddGuardianModal application={addingGuardianTo} onClose={() => setAddingGuardianTo(null)}/> : null}
+    {enrollInvites ? <Modal title="Family enrolled" eyebrow="Parent app access" onClose={() => setEnrollInvites(null)}>
+      <InviteNotice invites={enrollInvites}/>
+      <div className="modal-actions"><Button className="button-primary" onClick={() => setEnrollInvites(null)}>Done</Button></div>
+    </Modal> : null}
   </>;
 }

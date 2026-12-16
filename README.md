@@ -71,7 +71,27 @@ Center data persists in Supabase (PostgreSQL) when `SUPABASE_URL`, `SUPABASE_PUB
    `update compass.state set key_hash = extensions.digest('<the key>', 'sha256');`
 3. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `COMPASS_DB_KEY` (the key itself) on the API — on Vercel, for the Production environment only, so preview builds never write to live data.
 
-The first request into an empty database seeds it with the demo center. Each record is a row in `compass.records`; the API loads what changed before every request and saves what the request changed before answering (a failed save answers `503` and nothing is half-written). The tables sit in a schema the Supabase Data API does not expose, behind RLS with no policies, so the publishable key alone reaches nothing: the API calls two `SECURITY DEFINER` functions that refuse any caller without the storage key. Supabase’s security advisor lists those two functions as callable without sign-in — that is expected, since the storage key is the gate.
+Every center keeps its own records: each row in `compass.records` belongs to one center (`center_id`), each center has its own revision in `compass.centers`, and the API loads and saves only the center of the person making the request, so one center can never read another's. Before every request the API loads what changed in that center, and it saves what the request changed before answering (a failed save answers `503` and nothing is half-written). The tables sit in a schema the Supabase Data API does not expose, behind RLS with no policies, so the publishable key alone reaches nothing: the API calls `SECURITY DEFINER` functions that refuse any caller without the storage key. Supabase’s security advisor lists those functions as callable without sign-in; that is expected, since the storage key is the gate.
+
+The demo center (and the `demo123` demo logins) only exists when `COMPASS_DEMO_LOGIN=1`; without Supabase the API always runs the in-memory demo.
+
+## Accounts and sign-in
+
+Real centers sign in with an email and password through Supabase Auth. The API talks to Supabase Auth itself (the browser never holds a Supabase key), checks the password, finds the person's center in `compass.members`, and issues its own session token.
+
+- **Opening a center**: anyone can set up a center from the sign-in page (turn this off with `COMPASS_OPEN_SIGNUP=0`). The director gets an email to choose a password and signs in to an empty center.
+- **Staff**: adding a team member emails them an invite. **Parents**: a guardian email on a new child, an enrolled family's guardians, or *Invite a parent* on a child's profile all send an invite, and the parent sees only their own children and invoices. *Resend invite* sends a fresh one.
+- **Forgot password**: emails a reset link. Invite and reset links land on the app's own *Choose your password* screen.
+
+Setup:
+
+1. Run the migrations (above), and keep `JWT_SECRET` set to a long random value; real sign-in stays off while the demo secret is in use.
+2. Set `SUPABASE_SERVICE_ROLE_KEY` on the API (Supabase → Project Settings → API keys → a secret key). It is used only on the server, to send invites.
+3. In Supabase → Authentication → URL Configuration, set the Site URL to the app's address and add `https://<your app>/**` to the redirect URLs. Optionally set `APP_URL` on the API to the same address (on Vercel it defaults to the production domain).
+4. In Supabase → Authentication → Emails, set up custom SMTP. Supabase's built-in email only reaches members of your Supabase team and is heavily rate-limited.
+5. Turn off *Allow new users to sign up* in Supabase → Authentication → Sign In / Providers. Invites keep working; nobody can create a Supabase account around the app.
+
+One email can belong to one center at a time.
 
 ## Mobile
 

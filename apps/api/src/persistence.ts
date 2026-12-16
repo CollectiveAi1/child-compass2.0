@@ -1,29 +1,53 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { createSeedStore, replaceStore, store, type DemoStore } from './store';
+import { DEMO_CENTER_ID, createSeedStore, demoStore, runInCenter, type CenterHolder, type DemoStore } from './store';
 
-// Durable storage for the API's working store (store.ts).
+// Where each center's records live, and how a request gets to them.
 //
-// Routes keep reading and mutating the in-memory store synchronously; this
-// middleware brings that store up to date from the database before a request
-// and, once the route has written its response, saves every record the route
-// added, changed or removed before the response leaves. Each record is one row
-// (collection + id → JSON), so two API instances editing different records never
-// overwrite each other. Requests are handled one at a time per instance, so a
-// request's changes are never mixed with another's.
+// Routes keep reading and mutating the in-memory store synchronously. Before a
+// request, this layer loads the records of the requester's center (and only
+// that center) and puts them in scope for store(); once the route has written
+// its response, it saves every record the route added, changed or removed
+// before the response leaves. Each record is one row (center + collection + id
+// → JSON), so two API instances editing different records never overwrite each
+// other. Requests to the same center are handled one at a time per instance,
+// so a request's changes are never mixed with another's.
 
 /** One record to write; json = null deletes it. */
 export interface StorageRow { c: string; i: string; json: string | null }
 export interface SyncResult { revision: number; rows: { c: string; i: string; d: unknown; x: boolean }[] }
 export interface CommitResult { revision: number; previous: number; applied: boolean }
+/** A Supabase Auth user's link to the center and app user they sign in as. */
+export interface Member { authUserId: string; centerId: string; userId: string }
 
 export interface StorageBackend {
-  /** Rows written after `since` (deletions included once since > 0) and the latest revision. */
-  sync(since: number): Promise<SyncResult>;
-  /** Writes rows as one new revision; with seed, only into a store never written to. */
-  commit(rows: StorageRow[], seed?: boolean): Promise<CommitResult>;
+  /** A center's rows written after `since` (deletions included once since > 0) and its latest revision; revision 0 means no such center. */
+  sync(centerId: string, since: number): Promise<SyncResult>;
+  /** Writes rows to a center as one new revision; with create, makes the center and writes only if it does not exist yet. */
+  commit(centerId: string, rows: StorageRow[], create?: boolean): Promise<CommitResult>;
+  member(authUserId: string): Promise<Member | undefined>;
+  /** Links an auth user to a center's user; false if they are already linked elsewhere. */
+  putMember(member: Member): Promise<boolean>;
 }
 
-export interface Persistence { kind: 'supabase'; middleware: RequestHandler }
+/** The records of every center the API serves. */
+export interface CenterData {
+  kind: 'supabase' | 'memory';
+  /** Runs the rest of the request against the center in res.locals.centerId, saving its changes before the response leaves. */
+  middleware: RequestHandler;
+  /** Runs fn against a center's records and saves what it changed. Rejects with CenterNotFound for an unknown center. */
+  withCenter<T>(centerId: string, fn: () => T | Promise<T>): Promise<T>;
+  /** Stores a brand-new center; false if a center with that id already exists. */
+  createCenter(data: DemoStore): Promise<boolean>;
+  member(authUserId: string): Promise<Member | undefined>;
+  putMember(member: Member): Promise<boolean>;
+}
+
+export class CenterNotFound extends Error {
+  constructor(centerId: string) { super(`Center ${centerId} does not exist.`); }
+}
+
+/** Old name, kept for callers that only need the request middleware. */
+export type Persistence = CenterData;
 
 type CollectionKey = Exclude<keyof DemoStore, 'center'>;
 type RecordList = { id: string }[];
@@ -79,74 +103,116 @@ function restore(rows: Map<string, string>): DemoStore {
   return data;
 }
 
-export function createPersistence(backend: StorageBackend): Persistence {
-  let baseline = new Map<string, string>(); // what the database holds, as far as this instance knows
-  let since = 0;
-  let loaded = false;
-  let queue: Promise<void> = Promise.resolve();
 
-  async function seed(): Promise<void> {
-    const data = createSeedStore();
-    const rows = snapshot(data);
-    const result = await backend.commit([...rows].map(([key, json]) => { const [c, i] = splitKey(key); return { c, i, json }; }), true);
-    if (!result.applied) return pull(); // another instance seeded first — load theirs
-    baseline = rows;
-    since = result.revision;
-    loaded = true;
-    replaceStore(data);
+interface Partition extends CenterHolder {
+  baseline: Map<string, string>; // what the database holds, as far as this instance knows
+  since: number;
+  loaded: boolean;
+  queue: Promise<void>;
+}
+
+function unavailable(res: Response, end: (body: string) => void, status = 503, error = 'storage_unavailable', message = 'The center database could not be reached. Please try again in a moment.') {
+  const body = JSON.stringify({ error, message });
+  res.statusCode = status;
+  res.removeHeader('ETag');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Length', String(Buffer.byteLength(body)));
+  end(body);
+}
+
+function signedOut(res: Response) {
+  unavailable(res, body => res.end(body), 401, 'unauthorized', 'Your session has expired. Please sign in again.');
+}
+
+const toRows = (rows: Map<string, string>): StorageRow[] => [...rows].map(([key, json]) => { const [c, i] = splitKey(key); return { c, i, json }; });
+
+/**
+ * Database-backed centers. With seedDemo, the demo center is created from the
+ * seed the first time anyone opens it; otherwise only centers made through
+ * createCenter exist.
+ */
+export function createPersistence(backend: StorageBackend, options: { seedDemo?: boolean } = {}): CenterData {
+  const partitions = new Map<string, Partition>();
+  const partition = (centerId: string): Partition => {
+    let found = partitions.get(centerId);
+    if (!found) {
+      found = { data: undefined as unknown as DemoStore, baseline: new Map(), since: 0, loaded: false, queue: Promise.resolve() };
+      partitions.set(centerId, found);
+    }
+    return found;
+  };
+
+  function adopt(part: Partition, rows: Map<string, string>, revision: number, data: DemoStore) {
+    part.baseline = rows;
+    part.since = revision;
+    part.loaded = true;
+    part.data = data;
   }
 
-  async function pull(): Promise<void> {
-    const { revision, rows } = await backend.sync(since);
-    if (!loaded && revision === 0) return seed();
+  async function seedDemo(part: Partition): Promise<void> {
+    const data = createSeedStore();
+    const rows = snapshot(data);
+    const result = await backend.commit(DEMO_CENTER_ID, toRows(rows), true);
+    if (!result.applied) return pull(DEMO_CENTER_ID, part); // another instance seeded first — load theirs
+    adopt(part, rows, result.revision, data);
+  }
+
+  async function pull(centerId: string, part: Partition): Promise<void> {
+    const { revision, rows } = await backend.sync(centerId, part.since);
+    if (revision === 0) {
+      if (centerId === DEMO_CENTER_ID && options.seedDemo && !part.loaded) return seedDemo(part);
+      partitions.delete(centerId);
+      throw new CenterNotFound(centerId);
+    }
     if (rows.length) {
-      const next = loaded ? new Map(baseline) : new Map<string, string>();
+      const next = part.loaded ? new Map(part.baseline) : new Map<string, string>();
       for (const row of rows) {
         const key = rowKey(row.c, row.i);
         if (row.x) next.delete(key); else next.set(key, JSON.stringify(row.d));
       }
-      replaceStore(restore(next));
-      baseline = next;
+      part.data = restore(next);
+      part.baseline = next;
     }
-    since = revision;
-    loaded = true;
+    part.since = revision;
+    part.loaded = true;
   }
 
-  async function push(): Promise<void> {
-    const current = snapshot(store());
+  async function push(centerId: string, part: Partition): Promise<void> {
+    const current = snapshot(part.data);
     const changes: StorageRow[] = [];
     for (const [key, json] of current) {
-      if (baseline.get(key) !== json) { const [c, i] = splitKey(key); changes.push({ c, i, json }); }
+      if (part.baseline.get(key) !== json) { const [c, i] = splitKey(key); changes.push({ c, i, json }); }
     }
-    for (const key of baseline.keys()) {
+    for (const key of part.baseline.keys()) {
       if (!current.has(key)) { const [c, i] = splitKey(key); changes.push({ c, i, json: null }); }
     }
     if (!changes.length) return;
     try {
-      const result = await backend.commit(changes);
-      baseline = current;
+      const result = await backend.commit(centerId, changes);
+      part.baseline = current;
       // If another instance committed in between, keep `since` where it was so
       // the next pull fetches its rows too (ours come back unchanged).
-      if (result.previous === since) since = result.revision;
+      if (result.previous === part.since) part.since = result.revision;
     } catch (error) {
-      replaceStore(restore(baseline)); // drop the unsaved changes
+      part.data = restore(part.baseline); // drop the unsaved changes
       throw error;
     }
   }
 
-  function unavailable(res: Response, end: (body: string) => void) {
-    const body = JSON.stringify({ error: 'storage_unavailable', message: 'The center database could not be reached. Please try again in a moment.' });
-    res.statusCode = 503;
-    res.removeHeader('ETag');
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Length', String(Buffer.byteLength(body)));
-    end(body);
+  /** Queues work for one center so its requests run one at a time. */
+  function enqueue(centerId: string, work: (part: Partition) => Promise<void>): Promise<void> {
+    const part = partition(centerId);
+    const run = () => work(part);
+    const next = part.queue.then(run, run);
+    part.queue = next.catch(() => undefined);
+    return next;
   }
 
-  async function handle(req: Request, res: Response, next: NextFunction): Promise<void> {
+  async function handle(centerId: string, part: Partition, req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      await pull();
+      await pull(centerId, part);
     } catch (error) {
+      if (error instanceof CenterNotFound) { signedOut(res); return; }
       console.error('Database sync failed:', error);
       unavailable(res, body => res.end(body));
       return;
@@ -162,26 +228,84 @@ export function createPersistence(backend: StorageBackend): Persistence {
       res.end = ((...args: unknown[]) => {
         ending = true;
         res.end = end as Response['end'];
-        push().then(() => end(...args), error => {
+        push(centerId, part).then(() => end(...args), error => {
           console.error('Database save failed:', error);
           if (res.headersSent) end(...args); else unavailable(res, body => end(body));
         }).finally(resolve);
         return res;
       }) as Response['end'];
-      next();
+      runInCenter(part, next);
     });
   }
 
   return {
     kind: 'supabase',
     middleware: (req, res, next) => {
-      const run = () => handle(req, res, next).catch(next);
-      queue = queue.then(run, run);
+      const centerId = String(res.locals.centerId ?? '');
+      if (!centerId) { signedOut(res); return; }
+      void enqueue(centerId, part => handle(centerId, part, req, res, next)).catch(next);
+    },
+    async withCenter<T>(centerId: string, fn: () => T | Promise<T>): Promise<T> {
+      let result: T;
+      await enqueue(centerId, async part => {
+        await pull(centerId, part);
+        try {
+          result = await runInCenter(part, fn);
+        } catch (error) {
+          part.data = restore(part.baseline);
+          throw error;
+        }
+        await push(centerId, part);
+      });
+      return result!;
+    },
+    async createCenter(data: DemoStore): Promise<boolean> {
+      const rows = snapshot(data);
+      const result = await backend.commit(data.center.id, toRows(rows), true);
+      if (result.applied) adopt(partition(data.center.id), rows, result.revision, data);
+      return result.applied;
+    },
+    member: authUserId => backend.member(authUserId),
+    putMember: member => backend.putMember(member),
+  };
+}
+
+/**
+ * Centers kept in this process's memory: the demo center (always present, from
+ * store.ts) plus any created while the process runs. Nothing survives a restart.
+ */
+export function createMemoryCenters(): CenterData {
+  const centers = new Map<string, DemoStore>();
+  const members = new Map<string, Member>();
+  const find = (centerId: string) => centerId === DEMO_CENTER_ID ? demoStore() : centers.get(centerId);
+  return {
+    kind: 'memory',
+    middleware: (_req, res, next) => {
+      const data = find(String(res.locals.centerId ?? ''));
+      if (!data) { signedOut(res); return; }
+      runInCenter({ data }, next);
+    },
+    async withCenter<T>(centerId: string, fn: () => T | Promise<T>): Promise<T> {
+      const data = find(centerId);
+      if (!data) throw new CenterNotFound(centerId);
+      return runInCenter({ data }, fn);
+    },
+    async createCenter(data: DemoStore): Promise<boolean> {
+      if (find(data.center.id)) return false;
+      centers.set(data.center.id, data);
+      return true;
+    },
+    async member(authUserId) { return members.get(authUserId); },
+    async putMember(member) {
+      const existing = members.get(member.authUserId);
+      if (existing) return existing.centerId === member.centerId && existing.userId === member.userId;
+      members.set(member.authUserId, member);
+      return true;
     },
   };
 }
 
-/** Supabase backend: two key-guarded RPCs (supabase/migrations) over HTTPS. */
+/** Supabase backend: key-guarded RPCs (supabase/migrations) over HTTPS. */
 export function supabaseBackend(url: string, publishableKey: string, storageKey: string, fetchImpl: typeof fetch = fetch): StorageBackend {
   async function rpc<T>(name: string, body: string): Promise<T> {
     const response = await fetchImpl(`${url}/rest/v1/rpc/${name}`, {
@@ -198,18 +322,20 @@ export function supabaseBackend(url: string, publishableKey: string, storageKey:
   }
   const key = JSON.stringify(storageKey);
   return {
-    sync: since => rpc<SyncResult>('compass_sync', `{"p_key":${key},"p_since":${since}}`),
+    sync: (centerId, since) => rpc<SyncResult>('compass_center_sync', `{"p_key":${key},"p_center":${JSON.stringify(centerId)},"p_since":${since}}`),
     // Record JSON is spliced in as-is rather than parsed and re-serialized.
-    commit: (rows, seed = false) => rpc<CommitResult>('compass_commit',
-      `{"p_key":${key},"p_seed":${seed},"p_rows":[${rows.map(row => `{"c":${JSON.stringify(row.c)},"i":${JSON.stringify(row.i)},"d":${row.json ?? 'null'}}`).join(',')}]}`),
+    commit: (centerId, rows, create = false) => rpc<CommitResult>('compass_center_commit',
+      `{"p_key":${key},"p_center":${JSON.stringify(centerId)},"p_create":${create},"p_rows":[${rows.map(row => `{"c":${JSON.stringify(row.c)},"i":${JSON.stringify(row.i)},"d":${row.json ?? 'null'}}`).join(',')}]}`),
+    member: async authUserId => (await rpc<Member | null>('compass_member_get', JSON.stringify({ p_key: storageKey, p_auth_user: authUserId }))) ?? undefined,
+    putMember: async member => (await rpc<{ applied: boolean }>('compass_member_put', JSON.stringify({ p_key: storageKey, p_auth_user: member.authUserId, p_center: member.centerId, p_user: member.userId }))).applied,
   };
 }
 
 /**
- * Persistence from SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY and COMPASS_DB_KEY,
- * or undefined (in-memory demo data) when none of them is set.
+ * Database-backed centers from SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY and
+ * COMPASS_DB_KEY, or undefined (in-memory centers) when none of them is set.
  */
-export function createSupabasePersistence(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): Persistence | undefined {
+export function createSupabasePersistence(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch, options: { seedDemo?: boolean } = {}): CenterData | undefined {
   const url = env.SUPABASE_URL?.trim().replace(/\/+$/, '');
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY?.trim();
   const storageKey = env.COMPASS_DB_KEY?.trim();
@@ -217,5 +343,5 @@ export function createSupabasePersistence(env: NodeJS.ProcessEnv = process.env, 
   if (!url || !publishableKey || !storageKey || !/^https:\/\/[^/]+$/.test(url)) {
     throw new Error('Database settings are incomplete: set SUPABASE_URL (https://…), SUPABASE_PUBLISHABLE_KEY and COMPASS_DB_KEY together.');
   }
-  return createPersistence(supabaseBackend(url, publishableKey, storageKey, fetchImpl));
+  return createPersistence(supabaseBackend(url, publishableKey, storageKey, fetchImpl), options);
 }
