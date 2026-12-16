@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { BarChart3, BookOpen, CalendarCheck, ClipboardList, Contact, DollarSign, LayoutDashboard, MessageCircle, Settings, ShieldCheck, ShoppingBag, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
+import { BarChart3, BookOpen, CalendarCheck, ClipboardList, Contact, DollarSign, FolderOpen, LayoutDashboard, MessageCircle, Settings, ShieldCheck, ShoppingBag, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
 import { formatMoney, primaryGuardian } from '@compass/shared';
 import { AppShell, type ShellNotification } from '../components/AppShell';
+import { FileCabinet } from '../components/FileCabinet';
 import { ShopTab } from '../components/ShopTab';
 import { ErrorScreen, LoadingScreen } from '../components/ui';
 import { useDashboard } from '../hooks/useCompass';
@@ -30,6 +31,7 @@ const navigation = [
   { id: 'curriculum', label: 'Curriculum', icon: <BookOpen size={19}/> },
   { id: 'activities', label: 'Daily Activities', icon: <ClipboardList size={19}/> },
   { id: 'communications', label: 'Communications', icon: <MessageCircle size={19}/> },
+  { id: 'files', label: 'Files', icon: <FolderOpen size={19}/> },
   { id: 'billing', label: 'Billing & Payments', icon: <DollarSign size={19}/> },
   { id: 'cacfp', label: 'CACFP', icon: <UtensilsCrossed size={19}/>, tag: 'Food Program' },
   { id: 'licensing', label: 'Licensing Compliance', icon: <ShieldCheck size={19}/> },
@@ -87,6 +89,7 @@ export function AdminPortal() {
       {active === 'curriculum' ? <CurriculumTab data={data}/> : null}
       {active === 'activities' ? <ActivitiesTab data={data} openLog={intent === 'log-activity'} onLogHandled={consumeIntent}/> : null}
       {active === 'communications' ? <CommunicationsTab data={data}/> : null}
+      {active === 'files' ? <FileCabinet data={data} title="Files" subtitle="Share forms, policies, newsletters and records with staff, one classroom, one family or everyone at the center."/> : null}
       {active === 'billing' ? <BillingTab data={data} openRecord={intent === 'record-payment'} onRecordHandled={consumeIntent}/> : null}
       {active === 'cacfp' ? <CacfpTab data={data}/> : null}
       {active === 'licensing' ? <LicensingTab data={data}/> : null}

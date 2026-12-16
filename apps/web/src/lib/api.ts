@@ -1,4 +1,4 @@
-import type { AuthConfig, CenterDocumentFile, DashboardData, Role, ShopCatalog, User } from '@compass/shared';
+import type { AuthConfig, DashboardData, Role, ShopCatalog, User } from '@compass/shared';
 
 // Same-origin by default (web + Vercel). Native mobile/desktop shells bake in the
 // deployed API origin at build time via VITE_API_URL.
@@ -33,6 +33,5 @@ export const getDashboard = (token: string) => api<DashboardData>('/dashboard', 
 export const getShopCatalog = (token: string, refresh = false) => api<ShopCatalog>(`/shop${refresh ? '?refresh=1' : ''}`, {}, token);
 export type StorageKind = 'supabase' | 'memory' | 'browser';
 export const getStorageKind = () => api<{ storage: StorageKind }>('/health').then(health => health.storage);
-export const getDocumentFile = (documentId: string, token: string) => api<CenterDocumentFile>(`/documents/${documentId}`, {}, token);
 
 export const roleLabel: Record<Role, string> = { admin: 'Center Director', teacher: 'Classroom Teacher', parent: 'Parent & Guardian' };

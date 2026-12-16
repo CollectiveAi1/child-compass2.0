@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
-import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus } from '@compass/shared';
+import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
+import { uploadCenterFile, type FileDetails } from '../lib/files';
 import { useSession } from '../lib/session';
 
 const POLL_INTERVAL = 15_000;
@@ -92,7 +93,15 @@ export const useUpdateStaff = () => useCompassMutation<{ staffId: string; title?
 export const useRecordMeal = () => useCompassMutation<{ date: string; meal: MealType; childCount: number; adultCount: number }>(() => '/meals', 'POST', v => v);
 export const useAddEvent = () => useCompassMutation<{ title: string; date: string; time?: string; detail?: string; attendees?: number }>(() => '/events', 'POST', v => v);
 export const useDeleteEvent = () => useCompassMutation<{ eventId: string }>(v => `/events/${v.eventId}`, 'DELETE', () => ({}));
-export const useUploadDocument = () => useCompassMutation<{ name: string; category: DocumentCategory; contentType: string; size: number; dataUrl: string }>(() => '/documents', 'POST', v => v);
+/** Uploads a file inline or through file storage, whichever the server runs. */
+export function useUploadDocument() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ file, details, storage, token }: { file: File; details: FileDetails; storage?: FileStorageInfo; token: string }) => uploadCenterFile(file, details, storage, token),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['dashboard'] }),
+  });
+}
+export const useUpdateDocument = () => useCompassMutation<{ documentId: string; name?: string; category?: DocumentCategory; audience?: FileAudience; classroomId?: string; childId?: string; note?: string }>(v => `/documents/${v.documentId}`, 'PATCH', ({ documentId: _id, ...rest }) => rest);
 export const useDeleteDocument = () => useCompassMutation<{ documentId: string }>(v => `/documents/${v.documentId}`, 'DELETE', () => ({}));
 export const useCreateInvoice = () => useCompassMutation<{ childId: string; amount: number; dueDate: string; description: string }>(() => '/invoices', 'POST', v => v);
 export const useRecordPayment = () => useCompassMutation<{ invoiceId: string; method: string; reference?: string; amount?: number }>(v => `/invoices/${v.invoiceId}/record-payment`, 'POST', ({ invoiceId: _id, ...rest }) => rest);

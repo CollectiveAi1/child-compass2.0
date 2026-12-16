@@ -229,9 +229,22 @@ export interface CacfpClaim {
   daysInMonth: number;
 }
 
-export type DocumentCategory = 'attendance' | 'financial' | 'medical' | 'enrollment' | 'licensing' | 'curriculum' | 'other';
+export type DocumentCategory = 'forms' | 'policies' | 'newsletters' | 'attendance' | 'financial' | 'medical' | 'enrollment' | 'licensing' | 'curriculum' | 'other';
 
-export const DOCUMENT_CATEGORIES: DocumentCategory[] = ['attendance', 'financial', 'medical', 'enrollment', 'licensing', 'curriculum', 'other'];
+export const DOCUMENT_CATEGORIES: DocumentCategory[] = ['forms', 'policies', 'newsletters', 'attendance', 'financial', 'medical', 'enrollment', 'licensing', 'curriculum', 'other'];
+
+/**
+ * Who can open a center file, besides directors (who see every file) and the
+ * person who uploaded it.
+ * - admins: directors only
+ * - staff: directors and every teacher
+ * - everyone: all staff and every family at the center
+ * - classroom: that classroom's teachers and families (classroomId)
+ * - family: one child's parents and that child's teachers (childId)
+ */
+export type FileAudience = 'admins' | 'staff' | 'everyone' | 'classroom' | 'family';
+
+export const FILE_AUDIENCES: FileAudience[] = ['admins', 'staff', 'everyone', 'classroom', 'family'];
 
 export interface CenterDocument {
   id: string;
@@ -242,11 +255,40 @@ export interface CenterDocument {
   size: number;
   uploadedBy: string;
   uploadedAt: string;
+  /** Files from before sharing existed have no audience; they are staff files. */
+  audience?: FileAudience;
+  classroomId?: string;
+  childId?: string;
+  uploadedById?: string;
+  note?: string;
+  /** inline: bytes kept with the record (small files). bucket: kept in file storage. */
+  storage?: 'inline' | 'bucket';
 }
 
+/** A file as the API keeps it. Neither field below ever reaches the dashboard. */
 export interface CenterDocumentFile extends CenterDocument {
-  dataUrl: string;
+  dataUrl?: string;
+  objectPath?: string;
 }
+
+/** GET /api/documents/:id: the file's bytes (inline) or a short-lived download link (bucket). */
+export interface CenterDocumentDownload extends CenterDocument {
+  dataUrl?: string;
+  url?: string;
+}
+
+/** How this center's server keeps files, sent with the dashboard to anyone who can upload. */
+export interface FileStorageInfo {
+  mode: 'inline' | 'bucket';
+  maxBytes: number;
+}
+
+export interface FileUploadTicket {
+  uploadUrl: string;
+  ticket: string;
+}
+
+export const fileAudienceOf = (document: Pick<CenterDocument, 'audience'>): FileAudience => document.audience ?? 'staff';
 
 export interface CenterEvent {
   id: string;
@@ -395,6 +437,7 @@ export interface DashboardData {
   meals: MealRecord[];
   cacfpClaims: CacfpClaim[];
   documents: CenterDocument[];
+  fileStorage?: FileStorageInfo;
   attendanceLog: AttendanceEntry[];
   inspections: Inspection[];
   complaints: Complaint[];
