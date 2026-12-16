@@ -60,6 +60,41 @@
     if (index >= 0) db.attendanceLog[index] = entry; else db.attendanceLog.push(entry);
   }
 
+  // Who may see a center file; mirrors canSee in apps/api/src/files.ts.
+  function canSeeFile(user, document) {
+    if (user.role === 'admin') return true;
+    if (document.uploadedById ? document.uploadedById === user.id : user.role !== 'parent' && document.uploadedBy === user.name) return true;
+    const audience = document.audience || 'staff';
+    if (audience === 'admins') return false;
+    if (audience === 'everyone') return true;
+    if (user.role === 'teacher') {
+      if (audience === 'staff') return true;
+      if (audience === 'classroom') return user.classroomIds.includes(document.classroomId);
+      const child = db.children.find(item => item.id === document.childId);
+      return !!child && user.classroomIds.includes(child.classroomId);
+    }
+    if (audience === 'staff') return false;
+    const children = db.children.filter(child => user.childIds.includes(child.id));
+    if (audience === 'classroom') return children.some(child => child.classroomId === document.classroomId);
+    return children.some(child => child.id === document.childId);
+  }
+  const canManageFile = (user, document) => user.role === 'admin' || (user.role === 'teacher' && (document.uploadedById ? document.uploadedById === user.id : document.uploadedBy === user.name));
+  const fileMeta = ({ dataUrl, objectPath, ...meta }) => meta;
+  function fileSharing(user, body) {
+    const audience = body.audience || 'staff';
+    if (audience === 'classroom') {
+      if (!db.classrooms.some(room => room.id === body.classroomId) || (user.role === 'teacher' && !user.classroomIds.includes(body.classroomId))) return { error: 'Pick one of your classrooms to share with.' };
+      return { audience, classroomId: body.classroomId };
+    }
+    if (audience === 'family') {
+      const child = db.children.find(item => item.id === body.childId);
+      if (!child || (user.role === 'teacher' && !user.classroomIds.includes(child.classroomId))) return { error: 'Pick a family in your classroom to share with.' };
+      return { audience, childId: child.id };
+    }
+    if (audience === 'everyone' && user.role !== 'admin') return { error: 'Only directors can share a file with every family.' };
+    return { audience };
+  }
+
   function scopedDashboard(user) {
     const childIds = user.role === 'parent' ? user.childIds : [];
     const classrooms = user.role === 'teacher' ? db.classrooms.filter(room => user.classroomIds.includes(room.id))
@@ -86,7 +121,8 @@
       events: db.events,
       meals: user.role === 'parent' ? [] : db.meals,
       cacfpClaims: user.role === 'admin' ? db.cacfpClaims : [],
-      documents: user.role === 'parent' ? [] : db.documents.map(({ dataUrl, ...meta }) => meta),
+      documents: db.documents.filter(document => canSeeFile(user, document)).map(fileMeta),
+      ...(user.role === 'parent' ? {} : { fileStorage: { mode: 'inline', maxBytes: 3 * 1024 * 1024 } }),
       attendanceLog: db.attendanceLog.filter(entry => visibleChildIds.includes(entry.childId)),
       timeEntries: user.role === 'admin' ? db.timeEntries : user.role === 'teacher' ? db.timeEntries.filter(entry => entry.userId === user.id) : [],
       inspections: user.role === 'admin' ? db.inspections : [],
@@ -328,23 +364,39 @@
     }
     if (path === '/documents' && method === 'POST') {
       if (user.role === 'parent') return forbidden('This action is not available for your role.');
-      const document = { id: uid('document'), centerId: user.centerId, uploadedBy: user.name, uploadedAt: new Date().toISOString(), ...body };
+      const sharing = fileSharing(user, body);
+      if (sharing.error) return json({ error: 'invalid_request', message: sharing.error }, 400);
+      const { audience, classroomId, childId, ...details } = body;
+      const document = { id: uid('document'), centerId: user.centerId, uploadedBy: user.name, uploadedById: user.id, uploadedAt: new Date().toISOString(), storage: 'inline', ...details, ...sharing };
+      if (!document.note) delete document.note;
       db.documents.unshift(document);
-      const { dataUrl, ...meta } = document;
-      return json(meta, 201);
+      return json(fileMeta(document), 201);
     }
     if ((match = path.match(/^\/documents\/([^/]+)$/)) && method === 'GET') {
-      if (user.role === 'parent') return forbidden('This action is not available for your role.');
       const document = db.documents.find(item => item.id === match[1]);
-      return document ? json(document) : notFound('Document not found.');
+      return document && canSeeFile(user, document) ? json(document) : notFound('File not found.');
+    }
+    if ((match = path.match(/^\/documents\/([^/]+)$/)) && method === 'PATCH') {
+      const document = db.documents.find(item => item.id === match[1]);
+      if (!document || !canSeeFile(user, document)) return notFound('File not found.');
+      if (!canManageFile(user, document)) return forbidden('Only a director or the person who uploaded this file can change it.');
+      if (body.audience) {
+        const sharing = fileSharing(user, body);
+        if (sharing.error) return json({ error: 'invalid_request', message: sharing.error }, 400);
+        delete document.classroomId;
+        delete document.childId;
+        Object.assign(document, sharing);
+      }
+      if (body.name) document.name = body.name;
+      if (body.category) document.category = body.category;
+      if (body.note !== undefined) { if (body.note) document.note = body.note; else delete document.note; }
+      return json(fileMeta(document));
     }
     if ((match = path.match(/^\/documents\/([^/]+)$/)) && method === 'DELETE') {
-      if (user.role === 'parent') return forbidden('This action is not available for your role.');
       const index = db.documents.findIndex(item => item.id === match[1]);
-      if (index < 0) return notFound('Document not found.');
-      if (user.role === 'teacher' && db.documents[index].uploadedBy !== user.name) return forbidden('Teachers can only remove documents they uploaded.');
-      const { dataUrl, ...meta } = db.documents.splice(index, 1)[0];
-      return json(meta);
+      if (index < 0 || !canSeeFile(user, db.documents[index])) return notFound('File not found.');
+      if (!canManageFile(user, db.documents[index])) return forbidden('Teachers can only remove files they uploaded.');
+      return json(fileMeta(db.documents.splice(index, 1)[0]));
     }
     if (path === '/center' && method === 'PATCH' && user.role === 'admin') {
       Object.assign(db.center, body);

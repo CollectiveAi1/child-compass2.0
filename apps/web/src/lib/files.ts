@@ -1,0 +1,70 @@
+import type { CenterDocument, CenterDocumentDownload, DashboardData, DocumentCategory, FileAudience, FileStorageInfo, FileUploadTicket, Role } from '@compass/shared';
+import { fileAudienceOf } from '@compass/shared';
+import { ApiFailure, api } from './api';
+import { formatBytes, readFileAsDataUrl, triggerDownload } from './reports';
+
+/** Before the server reports its file storage, files are kept inline up to 3 MB. */
+export const INLINE_STORAGE: FileStorageInfo = { mode: 'inline', maxBytes: 3 * 1024 * 1024 };
+
+export interface FileSharing { audience: FileAudience; classroomId?: string; childId?: string; note?: string }
+export interface FileDetails extends FileSharing { name: string; category: DocumentCategory }
+
+export const categoryLabel = (category: string) => category[0]!.toUpperCase() + category.slice(1);
+
+/** Who can choose each audience, in the order the picker shows them. */
+export function audienceChoices(role: Role): { value: FileAudience; label: string }[] {
+  if (role === 'admin') return [
+    { value: 'staff', label: 'All staff' },
+    { value: 'admins', label: 'Directors only' },
+    { value: 'classroom', label: 'One classroom (teachers and families)' },
+    { value: 'family', label: 'One family' },
+    { value: 'everyone', label: 'Everyone at the center' },
+  ];
+  if (role === 'teacher') return [
+    { value: 'staff', label: 'All staff' },
+    { value: 'admins', label: 'Directors only' },
+    { value: 'classroom', label: 'My classroom (teachers and families)' },
+    { value: 'family', label: 'One family in my classroom' },
+  ];
+  return [];
+}
+
+/** A short "shared with" line for a file. */
+export function sharedWith(document: CenterDocument, data: Pick<DashboardData, 'classrooms' | 'children'>): string {
+  const audience = fileAudienceOf(document);
+  if (audience === 'admins') return 'Directors only';
+  if (audience === 'staff') return 'All staff';
+  if (audience === 'everyone') return 'Everyone';
+  if (audience === 'classroom') {
+    const room = data.classrooms.find(item => item.id === document.classroomId);
+    return room ? `${room.name} classroom` : 'One classroom';
+  }
+  const child = data.children.find(item => item.id === document.childId);
+  return child ? `${child.firstName} ${child.lastName}’s family` : 'One family';
+}
+
+/**
+ * Uploads a file to the center. With file storage on, the browser sends the
+ * bytes straight to the private bucket through a one-time link; otherwise they
+ * travel inline with the request.
+ */
+export async function uploadCenterFile(file: File, details: FileDetails, storage: FileStorageInfo | undefined, token: string): Promise<CenterDocument> {
+  const info = storage ?? INLINE_STORAGE;
+  if (file.size > info.maxBytes) throw new Error(`Files up to ${formatBytes(info.maxBytes)} can be uploaded. This one is ${formatBytes(file.size)}.`);
+  const meta = { ...details, note: details.note?.trim() || undefined, contentType: file.type || 'application/octet-stream', size: file.size };
+  if (info.mode === 'inline') {
+    const dataUrl = await readFileAsDataUrl(file);
+    return api<CenterDocument>('/documents', { method: 'POST', body: JSON.stringify({ ...meta, dataUrl }) }, token);
+  }
+  const { uploadUrl, ticket } = await api<FileUploadTicket>('/documents/uploads', { method: 'POST', body: JSON.stringify(meta) }, token);
+  const sent = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': meta.contentType } });
+  if (!sent.ok) throw new ApiFailure('The file did not finish uploading. Please try again.', sent.status);
+  return api<CenterDocument>('/documents/uploads/complete', { method: 'POST', body: JSON.stringify({ ticket }) }, token);
+}
+
+export async function downloadCenterFile(documentId: string, name: string, token: string) {
+  const file = await api<CenterDocumentDownload>(`/documents/${documentId}`, {}, token);
+  const href = file.url ?? file.dataUrl;
+  if (!href) throw new Error('This file has no content to download.');
+  triggerDownload(href, name);
+}

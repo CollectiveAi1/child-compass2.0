@@ -252,7 +252,7 @@ describe('Child Care Compass API', () => {
     expect(closed.status).toBe(409);
   });
 
-  it('lets teachers upload and download documents but keeps parents out', async () => {
+  it('lets teachers upload and download documents but keeps staff files from parents', async () => {
     const { app } = createApp();
     const teacherToken = await login(app, 'teacher@compass.demo');
     const parentToken = await login(app, 'parent@compass.demo');
@@ -267,8 +267,8 @@ describe('Child Care Compass API', () => {
     expect(downloaded.status).toBe(200);
     expect(downloaded.body.dataUrl).toBe('data:text/plain;base64,aGVsbG8gdGhlcmU=');
 
-    const forbidden = await request(app).get(`/api/documents/${uploaded.body.id}`).set('Authorization', `Bearer ${parentToken}`);
-    expect(forbidden.status).toBe(403);
+    const hidden = await request(app).get(`/api/documents/${uploaded.body.id}`).set('Authorization', `Bearer ${parentToken}`);
+    expect(hidden.status).toBe(404);
   });
 
   it('blocks teachers from deleting documents they did not upload', async () => {

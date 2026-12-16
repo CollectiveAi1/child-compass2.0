@@ -1,13 +1,14 @@
 import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import type { Activity, AttendanceStatus, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import type { Activity, AttendanceStatus, CenterEvent, Child, Classroom, Complaint, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
 import { weekMondayOf } from '@compass/shared';
 import { allow, authenticate, centerScope, type AuthRequest } from './auth';
 import { store, today } from './store';
 import { createThinkificShop, type ShopService } from './thinkific';
 import { createMemoryCenters, createSupabasePersistence, type CenterData } from './persistence';
 import { createSupabaseIdentity, type Identity } from './identity';
+import { canSee, createFileStorage, fileMeta, fileStorageInfo, registerFileRoutes, storageErrors, type FileStorage } from './files';
 import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
 /** Sends a live update to everyone signed in to one center. */
@@ -49,7 +50,6 @@ const staffUpdateSchema = z.object({ title: z.string().max(60).optional(), phone
 const mealSchema = z.object({ date: z.string().min(8).max(10), meal: z.enum(['breakfast', 'lunch', 'snack']), childCount: z.number().int().min(0).max(500), adultCount: z.number().int().min(0).max(100) });
 const eventSchema = z.object({ title: z.string().min(1).max(120), date: z.string().min(8).max(10), time: z.string().max(40).optional(), detail: z.string().max(300).optional(), attendees: z.number().int().min(0).max(1000).optional() });
 // dataUrl length cap keeps uploads under Vercel's serverless body limit (~4.5 MB).
-const documentSchema = z.object({ name: z.string().min(1).max(120), category: z.enum(['attendance', 'financial', 'medical', 'enrollment', 'licensing', 'curriculum', 'other']), contentType: z.string().min(1).max(100), size: z.number().int().min(0), dataUrl: z.string().startsWith('data:').max(4_200_000) });
 const centerSchema = z.object({ name: z.string().min(1).max(100).optional(), address: z.string().max(160).optional(), phone: z.string().max(30).optional(), license: z.string().max(40).optional(), capacity: z.number().int().min(1).max(500).optional(), autoWeeklyBilling: z.boolean().optional() });
 const ratesSchema = z.object({ registrationFee: z.number().int().min(0).max(10_000_000), weeklyTuition: z.number().int().min(0).max(10_000_000), lateFee: z.number().int().min(0).max(10_000_000), miscFee: z.number().int().min(0).max(10_000_000) });
 const classroomCreateSchema = z.object({ name: z.string().min(1).max(60), ageRange: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100), ratioLimit: z.number().int().min(1).max(30), rates: ratesSchema });
@@ -130,7 +130,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown, res: express.Response
   return parsed.data;
 }
 
-function scopedDashboard(user: NonNullable<AuthRequest['user']>) {
+function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined) {
   const data = store();
   const childIds = user.role === 'parent' ? user.childIds : [];
   const classrooms = user.role === 'teacher' ? data.classrooms.filter(room => user.classroomIds.includes(room.id)) : user.role === 'parent' ? data.classrooms.filter(room => data.children.some(child => childIds.includes(child.id) && child.classroomId === room.id)) : data.classrooms;
@@ -148,8 +148,8 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>) {
   const meals = user.role === 'parent' ? [] : data.meals;
   const cacfpClaims = user.role === 'admin' ? data.cacfpClaims : [];
   const isAdmin = user.role === 'admin';
-  // Document bytes stay out of the dashboard payload; GET /documents/:id serves them.
-  const documents = user.role === 'parent' ? [] : data.documents.map(({ dataUrl: _dataUrl, ...meta }) => meta);
+  // Only the files shared with this person, without their bytes; GET /documents/:id serves those.
+  const documents = data.documents.filter(document => canSee(user, document)).map(fileMeta);
   const attendanceLog = data.attendanceLog.filter(entry => visibleChildIds.includes(entry.childId));
   const timeEntries = isAdmin ? data.timeEntries : user.role === 'teacher' ? data.timeEntries.filter(entry => entry.userId === user.id) : [];
   return {
@@ -157,6 +157,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>) {
     messages: [...messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), invoices, curriculum, staff,
     guardians: isAdmin ? data.users.filter(item => item.role === 'parent') : [],
     enrollments, events: data.events, meals, cacfpClaims, documents, attendanceLog,
+    ...(user.role === 'parent' ? {} : { fileStorage: fileStorageInfo(files) }),
     inspections: isAdmin ? data.inspections : [], complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [], correctiveActions: isAdmin ? data.correctiveActions : [],
     drills: isAdmin ? data.drills : [], complianceChecks: isAdmin ? data.complianceChecks : [],
@@ -184,6 +185,8 @@ export interface AppOptions {
   openSignup?: boolean;
   /** The web app's address for invite and reset emails. Defaults to APP_URL, then Vercel's production address. */
   appUrl?: string;
+  /** Private file storage for large uploads. Defaults to the Supabase bucket named in COMPASS_FILES_BUCKET; without it, files are kept inline up to 3 MB. */
+  files?: FileStorage;
 }
 
 const envDemo = () => process.env.COMPASS_DEMO_LOGIN === '1';
@@ -191,6 +194,9 @@ const envDemo = () => process.env.COMPASS_DEMO_LOGIN === '1';
 export function createApp(send: Broadcast = () => undefined, shop: ShopService = createThinkificShop(), options: AppOptions = {}) {
   const data = options.data ?? createSupabasePersistence(process.env, fetch, { seedDemo: envDemo() }) ?? createMemoryCenters();
   const identity = 'identity' in options ? options.identity : createSupabaseIdentity();
+  const files = 'files' in options ? options.files : (() => {
+    try { return createFileStorage(); } catch (error) { console.error(error); return undefined; }
+  })();
   const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
   const accounts: AccountContext = {
     data, identity,
@@ -218,7 +224,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       const { created } = runWeeklyBilling(req.user!.centerId);
       if (created.length) broadcast('invoice:updated', { generated: created.length });
     }
-    return res.json(scopedDashboard(req.user!));
+    return res.json(scopedDashboard(req.user!, files));
   });
 
   // Thinkific storefront for every portal. Only admins may bypass the cache.
@@ -522,32 +528,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     return res.json(removed);
   });
 
-  app.post('/api/documents', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
-    const body = parseBody(documentSchema, req.body, res);
-    if (!body) return;
-    const document: CenterDocumentFile = { id: uid('document'), centerId: req.user!.centerId, uploadedBy: req.user!.name, uploadedAt: new Date().toISOString(), ...body };
-    store().documents.unshift(document);
-    broadcast('data:updated', { type: 'document', id: document.id });
-    const { dataUrl: _dataUrl, ...meta } = document;
-    return res.status(201).json(meta);
-  });
-
-  app.get('/api/documents/:documentId', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
-    const document = store().documents.find(item => item.id === req.params.documentId && item.centerId === req.user!.centerId);
-    if (!document) return res.status(404).json({ error: 'not_found', message: 'Document not found.' });
-    return res.json(document);
-  });
-
-  app.delete('/api/documents/:documentId', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
-    const documents = store().documents;
-    const index = documents.findIndex(item => item.id === req.params.documentId && item.centerId === req.user!.centerId);
-    if (index < 0) return res.status(404).json({ error: 'not_found', message: 'Document not found.' });
-    if (req.user!.role === 'teacher' && documents[index]!.uploadedBy !== req.user!.name) return res.status(403).json({ error: 'forbidden', message: 'Teachers can only remove documents they uploaded.' });
-    const [removed] = documents.splice(index, 1);
-    broadcast('data:updated', { type: 'document', id: removed!.id });
-    const { dataUrl: _dataUrl, ...meta } = removed!;
-    return res.json(meta);
-  });
+  registerFileRoutes(app, broadcast, files);
 
   app.post('/api/inspections', authenticate, allow('admin'), (req: AuthRequest, res) => {
     const body = parseBody(inspectionCreateSchema, req.body, res);
@@ -722,6 +703,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found', message: 'That route does not exist.' }));
   app.use(identityErrors);
+  app.use(storageErrors);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error(error);
     res.status(500).json({ error: 'server_error', message: 'Something went wrong. Please try again.' });

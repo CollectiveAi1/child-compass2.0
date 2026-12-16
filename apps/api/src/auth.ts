@@ -8,6 +8,8 @@ const secret = () => process.env.JWT_SECRET || DEMO_SECRET;
 if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
   console.warn('JWT_SECRET is not set — tokens are signed with the built-in demo secret, so only demo sign-in is allowed. Set JWT_SECRET before real use.');
 }
+/** Signs upload tickets; derived so a ticket can never pass as a session token. */
+export const ticketSecret = () => `${secret()}:file-upload`;
 /** Real (non-demo) sessions need a private signing secret. */
 export const hasPrivateSecret = () => secret() !== DEMO_SECRET;
 

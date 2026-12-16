@@ -93,6 +93,25 @@ Setup:
 
 One email can belong to one center at a time.
 
+## Center files
+
+Every portal has a **Files** tab.
+
+- **Directors** upload forms, policies, newsletters and records, and choose who can see each one: directors only, all staff, one classroom (its teachers and families), one family, or everyone at the center. They can rename, reshare or remove any file.
+- **Teachers** download what is shared with staff, their classrooms and their families, and upload their own files for directors, staff, their classroom or one of its families. They can change or remove only what they uploaded.
+- **Parents** download what is shared with everyone, their child's classroom or their family.
+
+A file nobody can see reads as missing, and each center sees only its own files. Older files with no sharing choice count as staff files.
+
+Storage:
+
+- **Without file storage** (the default), files up to 3 MB are kept with the center's records.
+- **With file storage**, files up to 25 MB go to a private Supabase Storage bucket. The browser uploads straight to the bucket through a one-time link and downloads through a five-minute link, so large files never pass through the API. To turn it on:
+  1. Run `supabase/migrations/20261217090000_center_files_bucket.sql`. It creates the private `center-files` bucket with no storage policies, so only the API's service key reaches it.
+  2. Set `COMPASS_FILES_BUCKET=center-files` on the API (it also needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`), and redeploy.
+
+  Files saved before that keep downloading as they are.
+
 ## Mobile
 
 The deployed site is a full **PWA**: visit it on a phone and use “Add to Home Screen” to install it (offline shell, home-screen icon, standalone window). The same works on desktop Chrome/Edge via the install icon in the address bar.

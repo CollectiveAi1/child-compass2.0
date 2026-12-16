@@ -3,9 +3,12 @@
 // apps/api/src/app.ts
 import express from "express";
 import cors from "cors";
-import { z as z2 } from "zod";
+import { z as z3 } from "zod";
 
 // packages/shared/src/index.ts
+var DOCUMENT_CATEGORIES = ["forms", "policies", "newsletters", "attendance", "financial", "medical", "enrollment", "licensing", "curriculum", "other"];
+var FILE_AUDIENCES = ["admins", "staff", "everyone", "classroom", "family"];
+var fileAudienceOf = (document) => document.audience ?? "staff";
 function weekMondayOf(date = /* @__PURE__ */ new Date()) {
   const monday = new Date(date);
   monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
@@ -264,14 +267,14 @@ function createSeedStore() {
     { id: "claim-older", centerId: center.id, month: monthKey(-2), status: "paid", amount: 398410, daysSubmitted: 21, daysInMonth: 21 }
   ];
   const documents = [
-    { id: "document-1", centerId: center.id, name: "Daily attendance sheet (blank).pdf", category: "attendance", contentType: "application/pdf", size: 1180, uploadedBy: "Sarah Johnson", uploadedAt: ago(14e3), dataUrl: tinyPdf("Daily Attendance Sheet", ["Bright Path Learning Center", "Date: ____________  Classroom: ____________", "", "Child name          Time in    Time out    Guardian signature", "________________    ______     _______     __________________", "________________    ______     _______     __________________", "________________    ______     _______     __________________"]) },
-    { id: "document-2", centerId: center.id, name: "Immunization record form.pdf", category: "medical", contentType: "application/pdf", size: 1120, uploadedBy: "Sarah Johnson", uploadedAt: ago(26e3), dataUrl: tinyPdf("Immunization Record", ["Bright Path Learning Center", "Child: ____________________  DOB: ____________", "", "Vaccine        Dose 1      Dose 2      Dose 3", "DTaP           ______      ______      ______", "MMR            ______      ______      ______", "Varicella      ______      ______      ______"]) },
-    { id: "document-3", centerId: center.id, name: "CACFP claim worksheet.pdf", category: "financial", contentType: "application/pdf", size: 1050, uploadedBy: "Sarah Johnson", uploadedAt: ago(4e4), dataUrl: tinyPdf("CACFP Monthly Claim Worksheet", ["Bright Path Learning Center", "Claim month: ____________", "", "Meal type      Days served    Total meals", "Breakfast      ___________    ___________", "Lunch          ___________    ___________", "Snack          ___________    ___________"]) },
-    { id: "document-4", centerId: center.id, name: "Enrollment packet.pdf", category: "enrollment", contentType: "application/pdf", size: 1240, uploadedBy: "Sarah Johnson", uploadedAt: ago(55e3), dataUrl: tinyPdf("Enrollment Packet", ["Bright Path Learning Center", "Welcome! Please complete and return:", "", "1. Child information & emergency contacts", "2. Immunization records", "3. Authorized pickup list", "4. Tuition agreement"]) },
-    { id: "document-5", centerId: center.id, name: "Fire drill log.pdf", category: "licensing", contentType: "application/pdf", size: 990, uploadedBy: "Sarah Johnson", uploadedAt: ago(7e4), dataUrl: tinyPdf("Fire Drill Log", ["Bright Path Learning Center \u2014 License OH-ELC-28491", "", "Date         Time       Evacuation time    Conducted by", "_________    ______     _____________      ____________", "_________    ______     _____________      ____________"]) },
-    { id: "document-6", centerId: center.id, name: "Garden exploration guide.pdf", category: "curriculum", contentType: "application/pdf", size: 1310, uploadedBy: "Jordan Ellis", uploadedAt: ago(9e3), dataUrl: tinyPdf("Garden Exploration Guide", ["Theme: Little Garden, Big Ideas", "", "Stations: leaf rubbings, seed sorting, watering team", "Vocabulary: sprout, stem, petal, roots", "Family tie-in: send a photo of a plant at home"]) },
-    { id: "document-7", centerId: center.id, name: "Incident report form.pdf", category: "licensing", contentType: "application/pdf", size: 1210, uploadedBy: "Sarah Johnson", uploadedAt: ago(8e4), dataUrl: tinyPdf("Incident / Injury Report", ["Bright Path Learning Center \u2014 License OH-ELC-28491", "Child: ____________________  Date: ________  Time: ______", "", "What happened: _________________________________________", "First aid given: ________________________________________", "Staff witness: __________________  Parent notified: _____", "Staff signature: ________________  Parent signature: ____"]) },
-    { id: "document-8", centerId: center.id, name: "Medication authorization form.pdf", category: "licensing", contentType: "application/pdf", size: 1180, uploadedBy: "Sarah Johnson", uploadedAt: ago(85e3), dataUrl: tinyPdf("Medication Authorization", ["Bright Path Learning Center", "Child: ____________________  DOB: ____________", "", "Medication: ____________  Dose: ______  Times: ________", "Prescriber: ____________  Phone: _____________________", "Parent authorization signature: _______________________", "Two-staff verification required for every administration."]) }
+    { id: "document-1", centerId: center.id, uploadedById: "user-admin", name: "Daily attendance sheet (blank).pdf", category: "attendance", contentType: "application/pdf", size: 1180, uploadedBy: "Sarah Johnson", uploadedAt: ago(14e3), dataUrl: tinyPdf("Daily Attendance Sheet", ["Bright Path Learning Center", "Date: ____________  Classroom: ____________", "", "Child name          Time in    Time out    Guardian signature", "________________    ______     _______     __________________", "________________    ______     _______     __________________", "________________    ______     _______     __________________"]) },
+    { id: "document-2", centerId: center.id, audience: "everyone", note: "Please return a copy before your child\u2019s first day.", uploadedById: "user-admin", name: "Immunization record form.pdf", category: "medical", contentType: "application/pdf", size: 1120, uploadedBy: "Sarah Johnson", uploadedAt: ago(26e3), dataUrl: tinyPdf("Immunization Record", ["Bright Path Learning Center", "Child: ____________________  DOB: ____________", "", "Vaccine        Dose 1      Dose 2      Dose 3", "DTaP           ______      ______      ______", "MMR            ______      ______      ______", "Varicella      ______      ______      ______"]) },
+    { id: "document-3", centerId: center.id, uploadedById: "user-admin", name: "CACFP claim worksheet.pdf", category: "financial", contentType: "application/pdf", size: 1050, uploadedBy: "Sarah Johnson", uploadedAt: ago(4e4), dataUrl: tinyPdf("CACFP Monthly Claim Worksheet", ["Bright Path Learning Center", "Claim month: ____________", "", "Meal type      Days served    Total meals", "Breakfast      ___________    ___________", "Lunch          ___________    ___________", "Snack          ___________    ___________"]) },
+    { id: "document-4", centerId: center.id, uploadedById: "user-admin", name: "Enrollment packet.pdf", category: "enrollment", contentType: "application/pdf", size: 1240, uploadedBy: "Sarah Johnson", uploadedAt: ago(55e3), dataUrl: tinyPdf("Enrollment Packet", ["Bright Path Learning Center", "Welcome! Please complete and return:", "", "1. Child information & emergency contacts", "2. Immunization records", "3. Authorized pickup list", "4. Tuition agreement"]) },
+    { id: "document-5", centerId: center.id, uploadedById: "user-admin", name: "Fire drill log.pdf", category: "licensing", contentType: "application/pdf", size: 990, uploadedBy: "Sarah Johnson", uploadedAt: ago(7e4), dataUrl: tinyPdf("Fire Drill Log", ["Bright Path Learning Center \u2014 License OH-ELC-28491", "", "Date         Time       Evacuation time    Conducted by", "_________    ______     _____________      ____________", "_________    ______     _____________      ____________"]) },
+    { id: "document-6", centerId: center.id, uploadedById: "user-teacher", name: "Garden exploration guide.pdf", category: "curriculum", contentType: "application/pdf", size: 1310, uploadedBy: "Jordan Ellis", uploadedAt: ago(9e3), dataUrl: tinyPdf("Garden Exploration Guide", ["Theme: Little Garden, Big Ideas", "", "Stations: leaf rubbings, seed sorting, watering team", "Vocabulary: sprout, stem, petal, roots", "Family tie-in: send a photo of a plant at home"]) },
+    { id: "document-7", centerId: center.id, uploadedById: "user-admin", name: "Incident report form.pdf", category: "licensing", contentType: "application/pdf", size: 1210, uploadedBy: "Sarah Johnson", uploadedAt: ago(8e4), dataUrl: tinyPdf("Incident / Injury Report", ["Bright Path Learning Center \u2014 License OH-ELC-28491", "Child: ____________________  Date: ________  Time: ______", "", "What happened: _________________________________________", "First aid given: ________________________________________", "Staff witness: __________________  Parent notified: _____", "Staff signature: ________________  Parent signature: ____"]) },
+    { id: "document-8", centerId: center.id, audience: "everyone", uploadedById: "user-admin", name: "Medication authorization form.pdf", category: "licensing", contentType: "application/pdf", size: 1180, uploadedBy: "Sarah Johnson", uploadedAt: ago(85e3), dataUrl: tinyPdf("Medication Authorization", ["Bright Path Learning Center", "Child: ____________________  DOB: ____________", "", "Medication: ____________  Dose: ______  Times: ________", "Prescriber: ____________  Phone: _____________________", "Parent authorization signature: _______________________", "Two-staff verification required for every administration."]) }
   ];
   const inspections = [
     { id: "inspection-1", centerId: center.id, date: ahead(-160), type: "renewal", inspector: "M. Alvarez, ODJFS", status: "passed", findings: 0, notes: "License renewed with no findings." },
@@ -373,6 +376,7 @@ var secret = () => process.env.JWT_SECRET || DEMO_SECRET;
 if (!process.env.JWT_SECRET && process.env.NODE_ENV === "production") {
   console.warn("JWT_SECRET is not set \u2014 tokens are signed with the built-in demo secret, so only demo sign-in is allowed. Set JWT_SECRET before real use.");
 }
+var ticketSecret = () => `${secret()}:file-upload`;
 var hasPrivateSecret = () => secret() !== DEMO_SECRET;
 function signUser(user) {
   return jwt.sign({ sub: user.id, centerId: user.centerId, role: user.role }, secret(), { expiresIn: "12h" });
@@ -887,6 +891,10 @@ function createSupabaseIdentity(env = process.env, fetchImpl = fetch) {
   return supabaseIdentity(url, publishableKey, serviceKey, fetchImpl);
 }
 
+// apps/api/src/files.ts
+import jwt2 from "jsonwebtoken";
+import { z as z2 } from "zod";
+
 // apps/api/src/accounts.ts
 import { z } from "zod";
 var DEMO_PASSWORD = "demo123";
@@ -1031,81 +1039,341 @@ function registerAccountRoutes(app2, ctx) {
   }));
 }
 
+// apps/api/src/files.ts
+var INLINE_MAX_BYTES = 3 * 1024 * 1024;
+var BUCKET_MAX_BYTES = 25 * 1024 * 1024;
+var StorageError = class extends Error {
+};
+function storageErrors(error, _req, res, next) {
+  if (error instanceof StorageError) {
+    console.error(error.message);
+    return res.status(502).json({ error: "storage_failed", message: "File storage is not responding. Please try again in a moment." });
+  }
+  next(error);
+}
+function supabaseFileStorage(options, fetchImpl = fetch) {
+  const base = `${options.url.replace(/\/$/, "")}/storage/v1`;
+  const bucket = encodeURIComponent(options.bucket);
+  const objectPath = (path) => path.split("/").map(encodeURIComponent).join("/");
+  async function call(method, path, body) {
+    const key = options.serviceKey;
+    const response = await fetchImpl(`${base}${path}`, {
+      method,
+      headers: {
+        apikey: key,
+        // New-style secret keys go in apikey alone; a legacy JWT service key also as a bearer.
+        ...key.startsWith("eyJ") ? { Authorization: `Bearer ${key}` } : {},
+        ...body === void 0 ? {} : { "Content-Type": "application/json" }
+      },
+      body: body === void 0 ? void 0 : JSON.stringify(body),
+      signal: AbortSignal.timeout(8e3)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new StorageError(`File storage answered ${response.status}: ${String(data.message ?? data.error ?? "").slice(0, 200)}`);
+    return data;
+  }
+  return {
+    maxBytes: options.maxBytes ?? BUCKET_MAX_BYTES,
+    async createUpload(path) {
+      const data = await call("POST", `/object/upload/sign/${bucket}/${objectPath(path)}`);
+      if (typeof data.url !== "string") throw new StorageError("File storage gave no upload link.");
+      return `${base}${data.url}`;
+    },
+    async stat(path) {
+      const slash = path.lastIndexOf("/");
+      const rows = await call("POST", `/object/list/${bucket}`, { prefix: path.slice(0, slash), search: path.slice(slash + 1), limit: 10 });
+      const list = Array.isArray(rows) ? rows : Object.values(rows);
+      const match = list.find((item) => item.name === path.slice(slash + 1));
+      return match ? { size: Number(match.metadata?.size ?? 0), contentType: match.metadata?.mimetype } : void 0;
+    },
+    async downloadUrl(path, fileName) {
+      const data = await call("POST", `/object/sign/${bucket}/${objectPath(path)}`, { expiresIn: 300 });
+      const signed = typeof data.signedURL === "string" ? data.signedURL : typeof data.signedUrl === "string" ? data.signedUrl : void 0;
+      if (!signed) throw new StorageError("File storage gave no download link.");
+      return `${base}${signed}${signed.includes("?") ? "&" : "?"}download=${encodeURIComponent(fileName)}`;
+    },
+    async remove(path) {
+      await call("DELETE", `/object/${bucket}`, { prefixes: [path] });
+    }
+  };
+}
+function createFileStorage(env = process.env, fetchImpl = fetch) {
+  const bucket = env.COMPASS_FILES_BUCKET?.trim();
+  if (!bucket) return void 0;
+  const url = env.SUPABASE_URL?.trim();
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!url || !serviceKey) throw new Error("COMPASS_FILES_BUCKET needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
+  return supabaseFileStorage({ url, serviceKey, bucket }, fetchImpl);
+}
+var fileStorageInfo = (storage) => storage ? { mode: "bucket", maxBytes: storage.maxBytes } : { mode: "inline", maxBytes: INLINE_MAX_BYTES };
+var childrenOf = (user) => store().children.filter((child) => user.childIds.includes(child.id) || child.guardianIds.includes(user.id));
+function canSee(user, document) {
+  if (document.centerId !== user.centerId) return false;
+  if (user.role === "admin") return true;
+  if (document.uploadedById ? document.uploadedById === user.id : user.role !== "parent" && document.uploadedBy === user.name) return true;
+  const audience = fileAudienceOf(document);
+  if (audience === "admins") return false;
+  if (audience === "everyone") return true;
+  if (user.role === "teacher") {
+    if (audience === "staff") return true;
+    if (audience === "classroom") return !!document.classroomId && user.classroomIds.includes(document.classroomId);
+    const child = store().children.find((item) => item.id === document.childId);
+    return !!child && user.classroomIds.includes(child.classroomId);
+  }
+  if (audience === "staff") return false;
+  const children = childrenOf(user);
+  if (audience === "classroom") return children.some((child) => child.classroomId === document.classroomId);
+  return children.some((child) => child.id === document.childId);
+}
+var canManage = (user, document) => document.centerId === user.centerId && (user.role === "admin" || user.role === "teacher" && (document.uploadedById ? document.uploadedById === user.id : document.uploadedBy === user.name));
+var sharingSchema = z2.object({
+  audience: z2.enum(FILE_AUDIENCES).default("staff"),
+  classroomId: z2.string().max(80).optional(),
+  childId: z2.string().max(80).optional(),
+  note: z2.string().max(300).optional()
+});
+var metaSchema = sharingSchema.extend({
+  name: z2.string().trim().min(1).max(120),
+  category: z2.enum(DOCUMENT_CATEGORIES),
+  contentType: z2.string().min(1).max(100),
+  size: z2.number().int().min(0)
+});
+var inlineSchema = metaSchema.extend({ dataUrl: z2.string().startsWith("data:").max(42e5) });
+var updateSchema = sharingSchema.partial().extend({
+  name: z2.string().trim().min(1).max(120).optional(),
+  category: metaSchema.shape.category.optional()
+});
+function checkSharing(user, sharing) {
+  const data = store();
+  if (sharing.audience === "classroom") {
+    const room = data.classrooms.find((item) => item.id === sharing.classroomId);
+    if (!room) return { error: "Pick the classroom to share with." };
+    if (user.role === "teacher" && !user.classroomIds.includes(room.id)) return { error: "Teachers can share with their own classrooms only." };
+    return { value: { audience: "classroom", classroomId: room.id } };
+  }
+  if (sharing.audience === "family") {
+    const child = data.children.find((item) => item.id === sharing.childId);
+    if (!child) return { error: "Pick the child whose family should get this file." };
+    if (user.role === "teacher" && !user.classroomIds.includes(child.classroomId)) return { error: "Teachers can share with families in their own classrooms only." };
+    return { value: { audience: "family", childId: child.id } };
+  }
+  if (sharing.audience === "everyone" && user.role !== "admin") return { error: "Only directors can share a file with every family." };
+  return { value: { audience: sharing.audience } };
+}
+var fileMeta = ({ dataUrl: _dataUrl, objectPath: _objectPath, ...meta }) => meta;
+var safeName = (name) => name.normalize("NFKD").replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^[._]+/, "").slice(-100) || "file";
+function registerFileRoutes(app2, broadcast, storage) {
+  const find = (req, res) => {
+    const document = store().documents.find((item) => item.id === req.params.documentId && item.centerId === req.user.centerId);
+    if (!document || !canSee(req.user, document)) {
+      res.status(404).json({ error: "not_found", message: "File not found." });
+      return void 0;
+    }
+    return document;
+  };
+  const invalid2 = (res, message) => res.status(400).json({ error: "invalid_request", message });
+  const tooLarge = (res, max) => res.status(413).json({ error: "too_large", message: `Files up to ${Math.round(max / 1024 / 1024)} MB can be uploaded.` });
+  app2.post("/api/documents", authenticate, allow("admin", "teacher"), (req, res) => {
+    if (storage) return res.status(409).json({ error: "use_upload_link", message: "Files now upload through file storage. Reload the page and try again." });
+    const parsed = inlineSchema.safeParse(req.body);
+    if (!parsed.success) return invalid2(res, "Please check the file details.");
+    const body = parsed.data;
+    if (body.size > INLINE_MAX_BYTES) return tooLarge(res, INLINE_MAX_BYTES);
+    const sharing = checkSharing(req.user, body);
+    if ("error" in sharing) return invalid2(res, sharing.error);
+    const user = req.user;
+    const document = {
+      id: uid("document"),
+      centerId: user.centerId,
+      name: body.name,
+      category: body.category,
+      contentType: body.contentType,
+      size: body.size,
+      uploadedBy: user.name,
+      uploadedById: user.id,
+      uploadedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      ...sharing.value,
+      ...body.note ? { note: body.note } : {},
+      storage: "inline",
+      dataUrl: body.dataUrl
+    };
+    store().documents.unshift(document);
+    broadcast("data:updated", { type: "document", id: document.id });
+    return res.status(201).json(fileMeta(document));
+  });
+  app2.post("/api/documents/uploads", authenticate, allow("admin", "teacher"), asyncRoute(async (req, res) => {
+    if (!storage) return res.status(409).json({ error: "storage_not_configured", message: "File storage is not set up yet. Small files can still be uploaded." });
+    const parsed = metaSchema.safeParse(req.body);
+    if (!parsed.success) return invalid2(res, "Please check the file details.");
+    const body = parsed.data;
+    if (body.size > storage.maxBytes) return tooLarge(res, storage.maxBytes);
+    const sharing = checkSharing(req.user, body);
+    if ("error" in sharing) return invalid2(res, sharing.error);
+    const user = req.user;
+    const id = uid("document");
+    const objectPath = `${user.centerId}/${id}/${safeName(body.name)}`;
+    const uploadUrl = await storage.createUpload(objectPath);
+    const ticket = {
+      id,
+      centerId: user.centerId,
+      name: body.name,
+      category: body.category,
+      contentType: body.contentType,
+      size: body.size,
+      uploadedBy: user.name,
+      uploadedById: user.id,
+      ...sharing.value,
+      ...body.note ? { note: body.note } : {},
+      objectPath
+    };
+    return res.status(201).json({ uploadUrl, ticket: jwt2.sign(ticket, ticketSecret(), { expiresIn: "30m" }) });
+  }));
+  app2.post("/api/documents/uploads/complete", authenticate, allow("admin", "teacher"), asyncRoute(async (req, res) => {
+    if (!storage) return res.status(409).json({ error: "storage_not_configured", message: "File storage is not set up." });
+    let ticket;
+    try {
+      ticket = jwt2.verify(String(req.body?.ticket ?? ""), ticketSecret());
+    } catch {
+      return invalid2(res, "This upload has expired. Please upload the file again.");
+    }
+    const user = req.user;
+    if (ticket.centerId !== user.centerId || ticket.uploadedById !== user.id) return res.status(403).json({ error: "forbidden", message: "This upload belongs to someone else." });
+    const existing = store().documents.find((item) => item.id === ticket.id);
+    if (existing) return res.json(fileMeta(existing));
+    const stored = await storage.stat(ticket.objectPath);
+    if (!stored) return res.status(409).json({ error: "not_uploaded", message: "The file has not finished uploading." });
+    if (stored.size > storage.maxBytes) {
+      await storage.remove(ticket.objectPath).catch(() => void 0);
+      return tooLarge(res, storage.maxBytes);
+    }
+    const { iat: _iat, exp: _exp, ...fields } = ticket;
+    const document = { ...fields, size: stored.size, uploadedAt: (/* @__PURE__ */ new Date()).toISOString(), storage: "bucket" };
+    store().documents.unshift(document);
+    broadcast("data:updated", { type: "document", id: document.id });
+    return res.status(201).json(fileMeta(document));
+  }));
+  app2.get("/api/documents/:documentId", authenticate, asyncRoute(async (req, res) => {
+    const document = find(req, res);
+    if (!document) return;
+    const download = fileMeta(document);
+    if (document.objectPath) {
+      if (!storage) return res.status(503).json({ error: "storage_unavailable", message: "File storage is not set up, so this file cannot be downloaded right now." });
+      download.url = await storage.downloadUrl(document.objectPath, document.name);
+    } else download.dataUrl = document.dataUrl;
+    return res.json(download);
+  }));
+  app2.patch("/api/documents/:documentId", authenticate, allow("admin", "teacher"), (req, res) => {
+    const document = find(req, res);
+    if (!document) return;
+    if (!canManage(req.user, document)) return res.status(403).json({ error: "forbidden", message: "Only a director or the person who uploaded this file can change it." });
+    const parsed = updateSchema.safeParse(req.body);
+    if (!parsed.success) return invalid2(res, "Please check the file details.");
+    const body = parsed.data;
+    if (body.audience) {
+      const sharing = checkSharing(req.user, { audience: body.audience, classroomId: body.classroomId, childId: body.childId });
+      if ("error" in sharing) return invalid2(res, sharing.error);
+      delete document.classroomId;
+      delete document.childId;
+      Object.assign(document, sharing.value);
+    }
+    if (body.name) document.name = body.name;
+    if (body.category) document.category = body.category;
+    if (body.note !== void 0) {
+      if (body.note) document.note = body.note;
+      else delete document.note;
+    }
+    broadcast("data:updated", { type: "document", id: document.id });
+    return res.json(fileMeta(document));
+  });
+  app2.delete("/api/documents/:documentId", authenticate, allow("admin", "teacher"), asyncRoute(async (req, res) => {
+    const document = find(req, res);
+    if (!document) return;
+    if (!canManage(req.user, document)) return res.status(403).json({ error: "forbidden", message: "Teachers can only remove files they uploaded." });
+    if (document.objectPath) {
+      if (!storage) return res.status(503).json({ error: "storage_unavailable", message: "File storage is not set up, so this file cannot be removed right now." });
+      await storage.remove(document.objectPath);
+    }
+    const documents = store().documents;
+    documents.splice(documents.indexOf(document), 1);
+    broadcast("data:updated", { type: "document", id: document.id });
+    return res.json(fileMeta(document));
+  }));
+}
+
 // apps/api/src/app.ts
-var attendanceSchema = z2.object({ status: z2.enum(["expected", "present", "went_home"]), signature: z2.string().optional() });
-var activitySchema = z2.object({ childIds: z2.array(z2.string()).min(1), type: z2.enum(["moment", "meal", "nap", "learning", "note", "incident"]), title: z2.string().min(1).max(80), body: z2.string().min(1).max(600), value: z2.string().max(80).optional(), mediaUrl: z2.string().optional() });
-var messageSchema = z2.object({ childId: z2.string(), body: z2.string().min(1).max(1e3) });
-var immunizationSchema = z2.object({ name: z2.string().min(1).max(60), date: z2.string(), status: z2.enum(["complete", "due", "overdue"]) });
-var medicalSchema = z2.object({
-  physician: z2.string().max(80),
-  physicianPhone: z2.string().max(30),
-  conditions: z2.string().max(400),
-  medications: z2.string().max(400),
-  lastPhysical: z2.string().max(20),
-  immunizations: z2.array(immunizationSchema).max(30),
-  emergencyContacts: z2.array(z2.object({ name: z2.string().min(1).max(80), relation: z2.string().max(40), phone: z2.string().max(30) })).max(10)
+var attendanceSchema = z3.object({ status: z3.enum(["expected", "present", "went_home"]), signature: z3.string().optional() });
+var activitySchema = z3.object({ childIds: z3.array(z3.string()).min(1), type: z3.enum(["moment", "meal", "nap", "learning", "note", "incident"]), title: z3.string().min(1).max(80), body: z3.string().min(1).max(600), value: z3.string().max(80).optional(), mediaUrl: z3.string().optional() });
+var messageSchema = z3.object({ childId: z3.string(), body: z3.string().min(1).max(1e3) });
+var immunizationSchema = z3.object({ name: z3.string().min(1).max(60), date: z3.string(), status: z3.enum(["complete", "due", "overdue"]) });
+var medicalSchema = z3.object({
+  physician: z3.string().max(80),
+  physicianPhone: z3.string().max(30),
+  conditions: z3.string().max(400),
+  medications: z3.string().max(400),
+  lastPhysical: z3.string().max(20),
+  immunizations: z3.array(immunizationSchema).max(30),
+  emergencyContacts: z3.array(z3.object({ name: z3.string().min(1).max(80), relation: z3.string().max(40), phone: z3.string().max(30) })).max(10)
 });
-var childCreateSchema = z2.object({
-  firstName: z2.string().min(1).max(40),
-  lastName: z2.string().min(1).max(40),
-  birthday: z2.string().min(4).max(20),
-  classroomId: z2.string(),
-  guardianName: z2.string().max(80).optional(),
-  guardianPhone: z2.string().max(30).optional(),
-  allergies: z2.array(z2.string().max(40)).max(12).optional(),
+var childCreateSchema = z3.object({
+  firstName: z3.string().min(1).max(40),
+  lastName: z3.string().min(1).max(40),
+  birthday: z3.string().min(4).max(20),
+  classroomId: z3.string(),
+  guardianName: z3.string().max(80).optional(),
+  guardianPhone: z3.string().max(30).optional(),
+  allergies: z3.array(z3.string().max(40)).max(12).optional(),
   // With an email, the guardian gets a parent account and an invite to sign in.
-  guardianEmail: z2.string().trim().email().max(120).optional().or(z2.literal("").transform(() => void 0)),
-  notes: z2.string().max(400).optional(),
-  authorizedPickup: z2.array(z2.string().max(80)).max(8).optional()
+  guardianEmail: z3.string().trim().email().max(120).optional().or(z3.literal("").transform(() => void 0)),
+  notes: z3.string().max(400).optional(),
+  authorizedPickup: z3.array(z3.string().max(80)).max(8).optional()
 });
-var guardianInviteSchema = z2.object({ name: z2.string().trim().min(1).max(80), email: z2.string().trim().email().max(120) });
-var subsidySchema = z2.object({ program: z2.string().min(1).max(60), caseNumber: z2.string().max(40), weeklyRate: z2.number().int().min(0).max(1e7), weeklyCopay: z2.number().int().min(0).max(1e7) });
-var childUpdateSchema = z2.object({
-  firstName: z2.string().min(1).max(40).optional(),
-  lastName: z2.string().min(1).max(40).optional(),
-  classroomId: z2.string().optional(),
-  guardianName: z2.string().max(80).optional(),
-  guardianPhone: z2.string().max(30).optional(),
-  allergies: z2.array(z2.string().max(40)).max(12).optional(),
-  notes: z2.string().max(400).optional(),
-  authorizedPickup: z2.array(z2.string().max(80)).max(8).optional(),
+var guardianInviteSchema = z3.object({ name: z3.string().trim().min(1).max(80), email: z3.string().trim().email().max(120) });
+var subsidySchema = z3.object({ program: z3.string().min(1).max(60), caseNumber: z3.string().max(40), weeklyRate: z3.number().int().min(0).max(1e7), weeklyCopay: z3.number().int().min(0).max(1e7) });
+var childUpdateSchema = z3.object({
+  firstName: z3.string().min(1).max(40).optional(),
+  lastName: z3.string().min(1).max(40).optional(),
+  classroomId: z3.string().optional(),
+  guardianName: z3.string().max(80).optional(),
+  guardianPhone: z3.string().max(30).optional(),
+  allergies: z3.array(z3.string().max(40)).max(12).optional(),
+  notes: z3.string().max(400).optional(),
+  authorizedPickup: z3.array(z3.string().max(80)).max(8).optional(),
   medical: medicalSchema.optional(),
   // null clears the subsidy and returns the child to the classroom rate.
   subsidy: subsidySchema.nullable().optional()
 });
-var enrollmentChildSchema = z2.object({ name: z2.string().min(1).max(80), birthday: z2.string().min(4).max(20), classroomId: z2.string() });
-var enrollmentGuardianSchema = z2.object({ name: z2.string().min(1).max(80), relationship: z2.string().min(1).max(40), phone: z2.string().max(30), email: z2.string().max(120).optional(), workAddress: z2.string().max(160).optional() });
-var enrollmentCreateSchema = z2.object({
-  homeAddress: z2.string().max(160),
-  guardians: z2.array(enrollmentGuardianSchema).min(1).max(4),
-  children: z2.array(enrollmentChildSchema).min(1).max(8),
-  requestedStart: z2.string().max(20),
-  notes: z2.string().max(400).optional()
+var enrollmentChildSchema = z3.object({ name: z3.string().min(1).max(80), birthday: z3.string().min(4).max(20), classroomId: z3.string() });
+var enrollmentGuardianSchema = z3.object({ name: z3.string().min(1).max(80), relationship: z3.string().min(1).max(40), phone: z3.string().max(30), email: z3.string().max(120).optional(), workAddress: z3.string().max(160).optional() });
+var enrollmentCreateSchema = z3.object({
+  homeAddress: z3.string().max(160),
+  guardians: z3.array(enrollmentGuardianSchema).min(1).max(4),
+  children: z3.array(enrollmentChildSchema).min(1).max(8),
+  requestedStart: z3.string().max(20),
+  notes: z3.string().max(400).optional()
 });
-var enrollmentUpdateSchema = z2.object({ status: z2.enum(["inquiry", "toured", "waitlist", "approved", "enrolled", "declined"]).optional(), notes: z2.string().max(400).optional() });
-var credentialSchema = z2.object({ name: z2.string().min(1).max(80), issued: z2.string().max(20), expires: z2.string().max(20) });
-var staffCreateSchema = z2.object({ name: z2.string().min(1).max(80), email: z2.string().email(), title: z2.string().max(60).optional(), phone: z2.string().max(30).optional(), classroomIds: z2.array(z2.string()).max(6).optional(), credentials: z2.array(credentialSchema).max(12).optional() });
-var staffUpdateSchema = z2.object({ title: z2.string().max(60).optional(), phone: z2.string().max(30).optional(), classroomIds: z2.array(z2.string()).max(6).optional(), credentials: z2.array(credentialSchema).max(12).optional() });
-var mealSchema = z2.object({ date: z2.string().min(8).max(10), meal: z2.enum(["breakfast", "lunch", "snack"]), childCount: z2.number().int().min(0).max(500), adultCount: z2.number().int().min(0).max(100) });
-var eventSchema = z2.object({ title: z2.string().min(1).max(120), date: z2.string().min(8).max(10), time: z2.string().max(40).optional(), detail: z2.string().max(300).optional(), attendees: z2.number().int().min(0).max(1e3).optional() });
-var documentSchema = z2.object({ name: z2.string().min(1).max(120), category: z2.enum(["attendance", "financial", "medical", "enrollment", "licensing", "curriculum", "other"]), contentType: z2.string().min(1).max(100), size: z2.number().int().min(0), dataUrl: z2.string().startsWith("data:").max(42e5) });
-var centerSchema = z2.object({ name: z2.string().min(1).max(100).optional(), address: z2.string().max(160).optional(), phone: z2.string().max(30).optional(), license: z2.string().max(40).optional(), capacity: z2.number().int().min(1).max(500).optional(), autoWeeklyBilling: z2.boolean().optional() });
-var ratesSchema = z2.object({ registrationFee: z2.number().int().min(0).max(1e7), weeklyTuition: z2.number().int().min(0).max(1e7), lateFee: z2.number().int().min(0).max(1e7), miscFee: z2.number().int().min(0).max(1e7) });
-var classroomCreateSchema = z2.object({ name: z2.string().min(1).max(60), ageRange: z2.string().min(1).max(40), color: z2.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z2.number().int().min(1).max(100), ratioLimit: z2.number().int().min(1).max(30), rates: ratesSchema });
-var classroomUpdateSchema = z2.object({ name: z2.string().min(1).max(60).optional(), ageRange: z2.string().min(1).max(40).optional(), color: z2.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z2.number().int().min(1).max(100).optional(), ratioLimit: z2.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
-var invoiceCreateSchema = z2.object({ childId: z2.string(), amount: z2.number().int().min(1).max(1e7), dueDate: z2.string().min(8).max(10), description: z2.string().min(1).max(120) });
-var timeEntrySchema = z2.object({ userId: z2.string(), clockIn: z2.string().datetime({ offset: true }), clockOut: z2.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
-var recordPaymentSchema = z2.object({ method: z2.string().min(1).max(60), reference: z2.string().max(60).optional(), amount: z2.number().int().min(1).max(1e7).optional() });
-var inspectionCreateSchema = z2.object({ date: z2.string().min(8).max(10), type: z2.enum(["annual", "renewal", "monitoring", "follow_up", "complaint"]), inspector: z2.string().min(1).max(80), status: z2.enum(["scheduled", "passed", "findings", "failed"]), findings: z2.number().int().min(0).max(200), notes: z2.string().max(500) });
+var enrollmentUpdateSchema = z3.object({ status: z3.enum(["inquiry", "toured", "waitlist", "approved", "enrolled", "declined"]).optional(), notes: z3.string().max(400).optional() });
+var credentialSchema = z3.object({ name: z3.string().min(1).max(80), issued: z3.string().max(20), expires: z3.string().max(20) });
+var staffCreateSchema = z3.object({ name: z3.string().min(1).max(80), email: z3.string().email(), title: z3.string().max(60).optional(), phone: z3.string().max(30).optional(), classroomIds: z3.array(z3.string()).max(6).optional(), credentials: z3.array(credentialSchema).max(12).optional() });
+var staffUpdateSchema = z3.object({ title: z3.string().max(60).optional(), phone: z3.string().max(30).optional(), classroomIds: z3.array(z3.string()).max(6).optional(), credentials: z3.array(credentialSchema).max(12).optional() });
+var mealSchema = z3.object({ date: z3.string().min(8).max(10), meal: z3.enum(["breakfast", "lunch", "snack"]), childCount: z3.number().int().min(0).max(500), adultCount: z3.number().int().min(0).max(100) });
+var eventSchema = z3.object({ title: z3.string().min(1).max(120), date: z3.string().min(8).max(10), time: z3.string().max(40).optional(), detail: z3.string().max(300).optional(), attendees: z3.number().int().min(0).max(1e3).optional() });
+var centerSchema = z3.object({ name: z3.string().min(1).max(100).optional(), address: z3.string().max(160).optional(), phone: z3.string().max(30).optional(), license: z3.string().max(40).optional(), capacity: z3.number().int().min(1).max(500).optional(), autoWeeklyBilling: z3.boolean().optional() });
+var ratesSchema = z3.object({ registrationFee: z3.number().int().min(0).max(1e7), weeklyTuition: z3.number().int().min(0).max(1e7), lateFee: z3.number().int().min(0).max(1e7), miscFee: z3.number().int().min(0).max(1e7) });
+var classroomCreateSchema = z3.object({ name: z3.string().min(1).max(60), ageRange: z3.string().min(1).max(40), color: z3.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z3.number().int().min(1).max(100), ratioLimit: z3.number().int().min(1).max(30), rates: ratesSchema });
+var classroomUpdateSchema = z3.object({ name: z3.string().min(1).max(60).optional(), ageRange: z3.string().min(1).max(40).optional(), color: z3.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z3.number().int().min(1).max(100).optional(), ratioLimit: z3.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
+var invoiceCreateSchema = z3.object({ childId: z3.string(), amount: z3.number().int().min(1).max(1e7), dueDate: z3.string().min(8).max(10), description: z3.string().min(1).max(120) });
+var timeEntrySchema = z3.object({ userId: z3.string(), clockIn: z3.string().datetime({ offset: true }), clockOut: z3.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
+var recordPaymentSchema = z3.object({ method: z3.string().min(1).max(60), reference: z3.string().max(60).optional(), amount: z3.number().int().min(1).max(1e7).optional() });
+var inspectionCreateSchema = z3.object({ date: z3.string().min(8).max(10), type: z3.enum(["annual", "renewal", "monitoring", "follow_up", "complaint"]), inspector: z3.string().min(1).max(80), status: z3.enum(["scheduled", "passed", "findings", "failed"]), findings: z3.number().int().min(0).max(200), notes: z3.string().max(500) });
 var inspectionUpdateSchema = inspectionCreateSchema.partial();
-var complaintCreateSchema = z2.object({ receivedOn: z2.string().min(8).max(10), source: z2.enum(["parent", "staff", "anonymous", "state"]), summary: z2.string().min(1).max(500) });
-var complaintUpdateSchema = z2.object({ status: z2.enum(["open", "investigating", "resolved", "unfounded"]).optional(), resolution: z2.string().max(500).optional() });
-var violationCreateSchema = z2.object({ code: z2.string().min(1).max(40), description: z2.string().min(1).max(400), severity: z2.enum(["low", "moderate", "serious"]), citedOn: z2.string().min(8).max(10), inspectionId: z2.string().optional() });
-var violationUpdateSchema = z2.object({ status: z2.enum(["open", "corrected", "verified"]) });
-var actionCreateSchema = z2.object({ violationId: z2.string().optional(), description: z2.string().min(1).max(400), assignedTo: z2.string().min(1).max(80), dueDate: z2.string().min(8).max(10) });
-var actionUpdateSchema = z2.object({ status: z2.enum(["open", "in_progress", "completed", "verified"]) });
-var drillCreateSchema = z2.object({ type: z2.enum(["fire", "tornado", "lockdown", "evacuation"]), date: z2.string().min(8).max(10), timeOfDay: z2.string().min(1).max(20), durationMinutes: z2.number().int().min(1).max(240), participants: z2.number().int().min(0).max(500), notes: z2.string().max(300).optional() });
-var complianceCheckUpdateSchema = z2.object({ status: z2.enum(["compliant", "action_needed", "pending"]) });
+var complaintCreateSchema = z3.object({ receivedOn: z3.string().min(8).max(10), source: z3.enum(["parent", "staff", "anonymous", "state"]), summary: z3.string().min(1).max(500) });
+var complaintUpdateSchema = z3.object({ status: z3.enum(["open", "investigating", "resolved", "unfounded"]).optional(), resolution: z3.string().max(500).optional() });
+var violationCreateSchema = z3.object({ code: z3.string().min(1).max(40), description: z3.string().min(1).max(400), severity: z3.enum(["low", "moderate", "serious"]), citedOn: z3.string().min(8).max(10), inspectionId: z3.string().optional() });
+var violationUpdateSchema = z3.object({ status: z3.enum(["open", "corrected", "verified"]) });
+var actionCreateSchema = z3.object({ violationId: z3.string().optional(), description: z3.string().min(1).max(400), assignedTo: z3.string().min(1).max(80), dueDate: z3.string().min(8).max(10) });
+var actionUpdateSchema = z3.object({ status: z3.enum(["open", "in_progress", "completed", "verified"]) });
+var drillCreateSchema = z3.object({ type: z3.enum(["fire", "tornado", "lockdown", "evacuation"]), date: z3.string().min(8).max(10), timeOfDay: z3.string().min(1).max(20), durationMinutes: z3.number().int().min(1).max(240), participants: z3.number().int().min(0).max(500), notes: z3.string().max(300).optional() });
+var complianceCheckUpdateSchema = z3.object({ status: z3.enum(["compliant", "action_needed", "pending"]) });
 function inCareOf(user, child) {
   if (user.role === "admin") return true;
   if (user.role === "teacher") return user.classroomIds.includes(child.classroomId);
@@ -1153,7 +1421,7 @@ function parseBody(schema, body, res) {
   }
   return parsed.data;
 }
-function scopedDashboard(user) {
+function scopedDashboard(user, files) {
   const data = store();
   const childIds = user.role === "parent" ? user.childIds : [];
   const classrooms = user.role === "teacher" ? data.classrooms.filter((room) => user.classroomIds.includes(room.id)) : user.role === "parent" ? data.classrooms.filter((room) => data.children.some((child) => childIds.includes(child.id) && child.classroomId === room.id)) : data.classrooms;
@@ -1171,7 +1439,7 @@ function scopedDashboard(user) {
   const meals = user.role === "parent" ? [] : data.meals;
   const cacfpClaims = user.role === "admin" ? data.cacfpClaims : [];
   const isAdmin = user.role === "admin";
-  const documents = user.role === "parent" ? [] : data.documents.map(({ dataUrl: _dataUrl, ...meta }) => meta);
+  const documents = data.documents.filter((document) => canSee(user, document)).map(fileMeta);
   const attendanceLog = data.attendanceLog.filter((entry) => visibleChildIds.includes(entry.childId));
   const timeEntries = isAdmin ? data.timeEntries : user.role === "teacher" ? data.timeEntries.filter((entry) => entry.userId === user.id) : [];
   return {
@@ -1190,6 +1458,7 @@ function scopedDashboard(user) {
     cacfpClaims,
     documents,
     attendanceLog,
+    ...user.role === "parent" ? {} : { fileStorage: fileStorageInfo(files) },
     inspections: isAdmin ? data.inspections : [],
     complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [],
@@ -1213,6 +1482,14 @@ var envDemo = () => process.env.COMPASS_DEMO_LOGIN === "1";
 function createApp(send = () => void 0, shop = createThinkificShop(), options = {}) {
   const data = options.data ?? createSupabasePersistence(process.env, fetch, { seedDemo: envDemo() }) ?? createMemoryCenters();
   const identity = "identity" in options ? options.identity : createSupabaseIdentity();
+  const files = "files" in options ? options.files : (() => {
+    try {
+      return createFileStorage();
+    } catch (error) {
+      console.error(error);
+      return void 0;
+    }
+  })();
   const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : void 0);
   const accounts = {
     data,
@@ -1235,7 +1512,7 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
       const { created } = runWeeklyBilling(req.user.centerId);
       if (created.length) broadcast("invoice:updated", { generated: created.length });
     }
-    return res.json(scopedDashboard(req.user));
+    return res.json(scopedDashboard(req.user, files));
   });
   app2.get("/api/shop", authenticate, async (req, res) => {
     const refresh = req.query.refresh === "1" && req.user.role === "admin";
@@ -1468,7 +1745,7 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
             store().invoices.push({ id: uid("invoice"), centerId: req.user.centerId, guardianId: "", childId: child.id, amount: room.rates.registrationFee, dueDate: due.toISOString().slice(0, 10), status: "due", description: `Registration fee \u2014 ${room.name}` });
           }
           for (const guardian of application.guardians) {
-            if (!guardian.email || !z2.string().email().safeParse(guardian.email.trim()).success) continue;
+            if (!guardian.email || !z3.string().email().safeParse(guardian.email.trim()).success) continue;
             const { user, created } = linkGuardian(child, { name: guardian.name, email: guardian.email });
             if (created) invites.push(await tryInvite(accounts, req, user));
           }
@@ -1551,30 +1828,7 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
     broadcast("data:updated", { type: "event", id: removed.id });
     return res.json(removed);
   });
-  app2.post("/api/documents", authenticate, allow("admin", "teacher"), (req, res) => {
-    const body = parseBody(documentSchema, req.body, res);
-    if (!body) return;
-    const document = { id: uid("document"), centerId: req.user.centerId, uploadedBy: req.user.name, uploadedAt: (/* @__PURE__ */ new Date()).toISOString(), ...body };
-    store().documents.unshift(document);
-    broadcast("data:updated", { type: "document", id: document.id });
-    const { dataUrl: _dataUrl, ...meta } = document;
-    return res.status(201).json(meta);
-  });
-  app2.get("/api/documents/:documentId", authenticate, allow("admin", "teacher"), (req, res) => {
-    const document = store().documents.find((item) => item.id === req.params.documentId && item.centerId === req.user.centerId);
-    if (!document) return res.status(404).json({ error: "not_found", message: "Document not found." });
-    return res.json(document);
-  });
-  app2.delete("/api/documents/:documentId", authenticate, allow("admin", "teacher"), (req, res) => {
-    const documents = store().documents;
-    const index = documents.findIndex((item) => item.id === req.params.documentId && item.centerId === req.user.centerId);
-    if (index < 0) return res.status(404).json({ error: "not_found", message: "Document not found." });
-    if (req.user.role === "teacher" && documents[index].uploadedBy !== req.user.name) return res.status(403).json({ error: "forbidden", message: "Teachers can only remove documents they uploaded." });
-    const [removed] = documents.splice(index, 1);
-    broadcast("data:updated", { type: "document", id: removed.id });
-    const { dataUrl: _dataUrl, ...meta } = removed;
-    return res.json(meta);
-  });
+  registerFileRoutes(app2, broadcast, files);
   app2.post("/api/inspections", authenticate, allow("admin"), (req, res) => {
     const body = parseBody(inspectionCreateSchema, req.body, res);
     if (!body) return;
@@ -1729,6 +1983,7 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
   });
   app2.use("/api", (_req, res) => res.status(404).json({ error: "not_found", message: "That route does not exist." }));
   app2.use(identityErrors);
+  app2.use(storageErrors);
   app2.use((error, _req, res, _next) => {
     console.error(error);
     res.status(500).json({ error: "server_error", message: "Something went wrong. Please try again." });

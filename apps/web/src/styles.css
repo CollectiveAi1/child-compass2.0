@@ -520,6 +520,22 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3,.logo-lockup{font-family:'Nunito','DM Sans',san
 .document-vault>header{flex-wrap:wrap;gap:14px}
 .document-vault>header p{max-width:520px}
 .vault-upload{display:flex;gap:9px;align-items:center}
+.document-vault .data-table td:nth-child(4),.document-vault .data-table td:nth-child(6){white-space:nowrap}
+.file-note{display:block;font-size:11px;color:#7c8ba0;font-weight:500;max-width:240px}
+.document-vault .cell-person b{white-space:normal;overflow-wrap:anywhere}
+.audience-chip{display:inline-block;padding:4px 9px;border-radius:999px;background:#eef2f7;color:#4b5b70;font-size:11px;font-weight:700;white-space:nowrap}
+.audience-chip.audience-everyone{background:#e3f6ee;color:#16794d}
+.audience-chip.audience-classroom,.audience-chip.audience-family{background:#e7effe;color:#1d54c4}
+.audience-chip.audience-admins{background:#fdf0dc;color:#9a5b0a}
+.field-hint{display:block;margin-top:4px;font-size:11px;color:#7c8ba0;font-weight:500}
+.teacher-files{margin-top:4px}
+.parent-files{padding-bottom:96px}
+.family-file-list{display:grid;gap:10px}
+.family-file{display:flex;align-items:flex-start;gap:12px;padding:14px;border:1px solid var(--line);border-radius:18px;background:white}
+.family-file>div{flex:1;min-width:0}
+.family-file b{display:block;font-size:13.5px;overflow-wrap:anywhere}
+.family-file small{display:block;margin-top:2px;font-size:11px;color:#7c8ba0}
+.family-file p{margin:6px 0 0;font-size:12px;color:#4b5b70}
 .vault-upload select{border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:#f8fafc;font-size:12.5px;font-weight:600}
 
 /* Settings */
@@ -724,7 +740,7 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3,.logo-lockup{font-family:'Nunito','DM Sans',san
 .parent-shell .topbar{max-width:780px;padding:0 22px;background:rgba(255,255,255,.9)}
 .parent-shell .user-chip span{display:none}
 .mobile-nav{position:fixed;z-index:50;bottom:12px;left:50%;transform:translateX(-50%);width:min(490px,calc(100% - 24px));height:69px;padding:7px 12px;border:1px solid var(--line);border-radius:22px;background:rgba(255,255,255,.95);backdrop-filter:blur(18px);box-shadow:0 14px 45px rgba(20,40,72,.18);display:flex;justify-content:space-around}
-.mobile-nav button{position:relative;min-width:56px;border:0;background:transparent;border-radius:15px;display:grid;place-items:center;align-content:center;gap:3px;color:#849099}
+.mobile-nav button{position:relative;min-width:48px;border:0;background:transparent;border-radius:15px;display:grid;place-items:center;align-content:center;gap:3px;color:#849099}
 .mobile-nav button svg{width:20px}
 .mobile-nav button span{font-size:9px;font-weight:700}
 .mobile-nav button.active{color:#1d54c4;background:#e7effe}
