@@ -73,7 +73,7 @@ export const useAttendance = () => useCompassMutation<{ childId: string; status:
 export const useActivity = () => useCompassMutation<{ childIds: string[]; type: ActivityType; title: string; body: string; value?: string; mediaUrl?: string }>(() => '/activities', 'POST', v => v);
 export const useMessage = () => useCompassMutation<{ childId: string; body: string }>(() => '/messages', 'POST', v => v);
 export const useLike = () => useCompassMutation<{ activityId: string }>(v => `/activities/${v.activityId}/like`, 'PATCH', () => ({}));
-export const usePayment = () => useCompassMutation<{ invoiceId: string }>(v => `/invoices/${v.invoiceId}/pay`, 'POST', () => ({}));
+export const usePayment = () => useCompassMutation<{ invoiceId: string; sourceId: string; idempotencyKey: string; verificationToken?: string }>(v => `/invoices/${v.invoiceId}/pay`, 'POST', v => ({ sourceId: v.sourceId, idempotencyKey: v.idempotencyKey, verificationToken: v.verificationToken }));
 
 export interface NewChildInput { firstName: string; lastName: string; birthday: string; classroomId: string; guardianName?: string; guardianPhone?: string; guardianEmail?: string; allergies?: string[]; notes?: string; authorizedPickup?: string[] }
 export interface ChildUpdateInput { childId: string; firstName?: string; lastName?: string; classroomId?: string; guardianName?: string; guardianPhone?: string; allergies?: string[]; notes?: string; authorizedPickup?: string[]; medical?: ChildMedical; subsidy?: ChildSubsidy | null }

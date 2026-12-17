@@ -124,7 +124,7 @@ function NewInvoiceModal({ data, onClose }: { data: DashboardData; onClose: () =
 function RecordPaymentModal({ invoice, childName, onClose }: { invoice: Invoice; childName: string; onClose: () => void }) {
   const record = useRecordPayment();
   // Subsidy invoices default straight to the state-funds method.
-  const [method, setMethod] = useState(/\(title 20\)|subsidy/i.test(invoice.description) ? 'State subsidy (Title 20)' : 'Card on file');
+  const [method, setMethod] = useState(/\(title 20\)|subsidy/i.test(invoice.description) ? 'State subsidy (Title 20)' : 'Card (in person)');
   const [reference, setReference] = useState('');
   const [amount, setAmount] = useState(dollars(invoice.amount));
   return <Modal title="Record payment" eyebrow={childName} onClose={onClose}>
@@ -137,7 +137,7 @@ function RecordPaymentModal({ invoice, childName, onClose }: { invoice: Invoice;
       <div className="form-row">
         <label>Amount received (USD)<input type="number" min="0.01" step="0.01" required value={amount} onChange={event => setAmount(event.target.value)}/></label>
         <label>Payment method<select value={method} onChange={event => setMethod(event.target.value)}>
-          <option>Card on file</option><option>ACH transfer</option><option>Check</option><option>Cash</option><option>State subsidy (Title 20)</option>
+          <option>Card (in person)</option><option>ACH transfer</option><option>Check</option><option>Cash</option><option>State subsidy (Title 20)</option>
         </select></label>
       </div>
       <label>Payment # / reference ID (optional)<input maxLength={60} value={reference} onChange={event => setReference(event.target.value)} placeholder="e.g. ODJFS remittance or check number"/></label>
@@ -243,7 +243,7 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
     </article> : null}
 
     <article className="panel table-panel">
-      <header><h2>Family invoices</h2><span className="muted-count">{data.invoices.length} invoices</span></header>
+      <header><div><h2>Family invoices</h2><p className="card-payments-status">{data.payments ? `Families can pay by card through Square${data.payments.environment === 'sandbox' ? ' (test mode: no real money moves)' : ''}.` : 'Online card payments aren’t set up yet, so families see “pay the office”. Record payments here as they come in.'}</p></div><span className="muted-count">{data.invoices.length} invoices</span></header>
       <div className="table-scroll">
         <table className="data-table">
           <thead><tr><th>Family</th><th>Description</th><th>Due date</th><th>Amount</th><th>Status</th><th>Paid via</th><th>Action</th></tr></thead>
@@ -253,7 +253,7 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
             <td>{fmtShortDate(invoice.dueDate)}</td>
             <td><strong>{formatMoney(invoice.amount)}</strong></td>
             <td><span className={`invoice-status ${invoice.status}`}>{invoice.status}</span></td>
-            <td>{invoice.method ?? '—'}{invoice.reference ? <small className="ref-note">Ref {invoice.reference}</small> : null}</td>
+            <td>{invoice.method ?? '—'}{invoice.reference ? <small className="ref-note">Ref {invoice.reference}</small> : null}{invoice.receiptUrl ? <a className="receipt-link" href={invoice.receiptUrl} target="_blank" rel="noreferrer">Receipt</a> : null}</td>
             <td>{invoice.status !== 'paid' ? <Button className="button-teal button-compact" onClick={() => setRecording(invoice)}><HandCoins size={14}/> Record payment</Button> : <span className="muted-count">Settled</span>}</td>
           </tr>; })}</tbody>
         </table>
