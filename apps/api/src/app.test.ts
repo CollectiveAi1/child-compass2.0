@@ -3,6 +3,7 @@ import request from 'supertest';
 import { createApp } from './app';
 import { resetDemoStore } from './store';
 import { createThinkificShop } from './thinkific';
+import { PaymentError, type ChargeRequest, type ChargeResult, type PaymentService } from './square';
 
 async function login(app: ReturnType<typeof createApp>['app'], email: string) {
   const response = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
@@ -540,5 +541,75 @@ describe('Child Care Compass API', () => {
     const dashboard = await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`);
     expect(dashboard.body.documents.length).toBeGreaterThan(0);
     expect(dashboard.body.documents.every((document: Record<string, unknown>) => document.dataUrl === undefined)).toBe(true);
+  });
+});
+
+describe('Invoice card payments', () => {
+  beforeEach(() => resetDemoStore());
+
+  const info = { provider: 'square' as const, environment: 'sandbox' as const, applicationId: 'sandbox-sq0idb-app', locationId: 'LOC123', currency: 'USD' };
+  const card = { sourceId: 'cnon:card-nonce-ok', idempotencyKey: 'pay-key-0001' };
+
+  function fakePayments(chargeImpl?: (request: ChargeRequest) => Promise<ChargeResult>) {
+    const charge = vi.fn(chargeImpl ?? (async () => ({ paymentId: 'SQPAY-1', status: 'COMPLETED', receiptUrl: 'https://squareup.com/receipt/preview/SQPAY-1', cardBrand: 'VISA', last4: '1111' })));
+    return { info, charge } satisfies PaymentService;
+  }
+
+  it('refuses to mark an invoice paid when card payments are not set up', async () => {
+    const { app } = createApp(undefined, undefined, { payments: undefined });
+    const token = await login(app, 'parent@compass.demo');
+    const response = await request(app).post('/api/invoices/invoice-1/pay').set('Authorization', `Bearer ${token}`).send(card);
+    expect(response.status).toBe(503);
+    expect(response.body.error).toBe('payments_unavailable');
+    const dashboard = await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`);
+    expect(dashboard.body.payments).toBeUndefined();
+    expect(dashboard.body.invoices.find((item: { id: string }) => item.id === 'invoice-1').status).toBe('due');
+  });
+
+  it('charges the invoice amount through Square and records the card', async () => {
+    const payments = fakePayments();
+    const { app } = createApp(undefined, undefined, { payments });
+    const token = await login(app, 'parent@compass.demo');
+    const dashboard = await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`);
+    expect(dashboard.body.payments).toEqual(info);
+    const response = await request(app).post('/api/invoices/invoice-1/pay').set('Authorization', `Bearer ${token}`).send({ ...card, amount: 1 });
+    expect(response.status).toBe(200);
+    expect(payments.charge).toHaveBeenCalledWith(expect.objectContaining({ sourceId: card.sourceId, idempotencyKey: card.idempotencyKey, amountCents: 124000, referenceId: 'invoice-1' }));
+    expect(response.body).toMatchObject({ status: 'paid', method: 'Visa •••• 1111 (Square)', reference: 'SQPAY-1', receiptUrl: 'https://squareup.com/receipt/preview/SQPAY-1' });
+  });
+
+  it('keeps the invoice due when the card is declined', async () => {
+    const { app } = createApp(undefined, undefined, { payments: fakePayments(async () => { throw new PaymentError('Your card was declined.', 'CARD_DECLINED', 402); }) });
+    const token = await login(app, 'parent@compass.demo');
+    const response = await request(app).post('/api/invoices/invoice-1/pay').set('Authorization', `Bearer ${token}`).send(card);
+    expect(response.status).toBe(402);
+    expect(response.body).toMatchObject({ error: 'payment_failed', code: 'CARD_DECLINED', message: 'Your card was declined.' });
+    const dashboard = await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`);
+    expect(dashboard.body.invoices.find((item: { id: string }) => item.id === 'invoice-1').status).toBe('due');
+  });
+
+  it('never charges twice, another family, or without a card token', async () => {
+    const payments = fakePayments();
+    const { app } = createApp(undefined, undefined, { payments });
+    const token = await login(app, 'parent@compass.demo');
+    expect((await request(app).post('/api/invoices/invoice-2/pay').set('Authorization', `Bearer ${token}`).send(card)).status).toBe(409);
+    expect((await request(app).post('/api/invoices/invoice-3/pay').set('Authorization', `Bearer ${token}`).send(card)).status).toBe(404);
+    expect((await request(app).post('/api/invoices/invoice-1/pay').set('Authorization', `Bearer ${token}`).send({})).status).toBe(400);
+    const teacher = await login(app, 'teacher@compass.demo');
+    expect((await request(app).post('/api/invoices/invoice-1/pay').set('Authorization', `Bearer ${teacher}`).send(card)).status).toBe(403);
+    expect(payments.charge).not.toHaveBeenCalled();
+  });
+
+  it('blocks a second tap while the first charge is still going through', async () => {
+    let finish!: () => void;
+    const payments = fakePayments(() => new Promise(resolve => { finish = () => resolve({ paymentId: 'SQPAY-2', status: 'COMPLETED' }); }));
+    const { app } = createApp(undefined, undefined, { payments });
+    const token = await login(app, 'parent@compass.demo');
+    const first = request(app).post('/api/invoices/invoice-5/pay').set('Authorization', `Bearer ${token}`).send(card).then(response => response);
+    await vi.waitFor(() => expect(payments.charge).toHaveBeenCalledTimes(1));
+    const second = await request(app).post('/api/invoices/invoice-5/pay').set('Authorization', `Bearer ${token}`).send({ ...card, idempotencyKey: 'pay-key-0002' });
+    expect(second.status).toBe(409);
+    finish();
+    expect((await first).status).toBe(200);
   });
 });

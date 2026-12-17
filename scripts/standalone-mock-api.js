@@ -208,8 +208,8 @@
     if ((match = path.match(/^\/invoices\/([^/]+)\/pay$/)) && method === 'POST') {
       const invoice = db.invoices.find(item => item.id === match[1] && (user.role === 'admin' || item.guardianId === user.id));
       if (!invoice) return notFound('Invoice not found.');
-      invoice.status = 'paid'; invoice.paidAt = new Date().toISOString(); invoice.method = invoice.method || 'Card on file';
-      return json(invoice);
+      // The offline demo has no Square account, so card payments are off.
+      return json({ error: 'payments_unavailable', message: 'Online card payments aren’t set up in the offline demo. Pay the center office directly.' }, 503);
     }
     if ((match = path.match(/^\/invoices\/([^/]+)\/record-payment$/)) && method === 'POST' && user.role === 'admin') {
       const invoice = db.invoices.find(item => item.id === match[1]);

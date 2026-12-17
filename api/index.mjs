@@ -1300,6 +1300,109 @@ function registerFileRoutes(app2, broadcast, storage) {
   }));
 }
 
+// apps/api/src/square.ts
+var SQUARE_VERSION = "2025-01-23";
+var REQUEST_TIMEOUT_MS2 = 8e3;
+var PaymentError = class extends Error {
+  constructor(message, code, status) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+  code;
+  status;
+};
+function readSquareConfig(env = process.env) {
+  const accessToken = env.SQUARE_ACCESS_TOKEN?.trim();
+  const applicationId = env.SQUARE_APPLICATION_ID?.trim();
+  const locationId = env.SQUARE_LOCATION_ID?.trim();
+  if (!accessToken && !applicationId && !locationId) return null;
+  if (!accessToken || !applicationId || !locationId) {
+    throw new Error("Square payments need SQUARE_ACCESS_TOKEN, SQUARE_APPLICATION_ID and SQUARE_LOCATION_ID together. Card payments stay off until all three are set.");
+  }
+  const environment = env.SQUARE_ENVIRONMENT?.trim().toLowerCase() || "sandbox";
+  if (environment !== "sandbox" && environment !== "production") throw new Error('SQUARE_ENVIRONMENT must be "sandbox" or "production".');
+  if (environment === "sandbox" !== applicationId.startsWith("sandbox-")) {
+    throw new Error(`SQUARE_APPLICATION_ID does not look like a ${environment} application ID. Use the ${environment} credentials from the Square Developer dashboard.`);
+  }
+  const currency = env.SQUARE_CURRENCY?.trim().toUpperCase() || "USD";
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error("SQUARE_CURRENCY must be a three-letter currency code such as USD.");
+  return { accessToken, applicationId, locationId, environment, currency };
+}
+var apiBase = (environment) => environment === "production" ? "https://connect.squareup.com" : "https://connect.squareupsandbox.com";
+var FRIENDLY = {
+  CARD_DECLINED: "Your card was declined. Please try another card or contact your bank.",
+  GENERIC_DECLINE: "Your card was declined. Please try another card or contact your bank.",
+  INSUFFICIENT_FUNDS: "Your card was declined for insufficient funds.",
+  CVV_FAILURE: "The security code (CVV) didn\u2019t match. Please check it and try again.",
+  ADDRESS_VERIFICATION_FAILURE: "The postal code didn\u2019t match your card. Please check it and try again.",
+  INVALID_EXPIRATION: "The card\u2019s expiration date isn\u2019t valid.",
+  EXPIRATION_FAILURE: "This card has expired. Please use another card.",
+  INVALID_CARD: "This card number isn\u2019t valid.",
+  INVALID_CARD_DATA: "This card number isn\u2019t valid.",
+  CARD_NOT_SUPPORTED: "This card type isn\u2019t accepted. Please use another card.",
+  CARD_DECLINED_VERIFICATION_REQUIRED: "Your bank needs to verify this payment. Please try again and complete the check.",
+  CARD_TOKEN_USED: "This card entry was already used. Please enter your card again.",
+  CARD_TOKEN_EXPIRED: "The card entry timed out. Please enter your card again.",
+  TRANSACTION_LIMIT: "This payment is over your card\u2019s limit. Please use another card."
+};
+function createSquarePayments(config, fetchImpl = fetch) {
+  const info = { provider: "square", environment: config.environment, applicationId: config.applicationId, locationId: config.locationId, currency: config.currency };
+  return {
+    info,
+    async charge(request) {
+      const body = {
+        source_id: request.sourceId,
+        idempotency_key: request.idempotencyKey,
+        amount_money: { amount: request.amountCents, currency: config.currency },
+        location_id: config.locationId,
+        reference_id: request.referenceId.slice(0, 40),
+        note: request.note.slice(0, 500),
+        autocomplete: true,
+        ...request.verificationToken ? { verification_token: request.verificationToken } : {}
+      };
+      let response;
+      try {
+        response = await fetchImpl(`${apiBase(config.environment)}/v2/payments`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${config.accessToken}`, "Square-Version": SQUARE_VERSION, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS2)
+        });
+      } catch {
+        throw new PaymentError("We couldn\u2019t reach the card processor. Nothing was charged; please try again in a minute.", "square_unreachable", 502);
+      }
+      const json = await response.json().catch(() => ({}));
+      const payment = json.payment;
+      if (!response.ok || !payment?.id) {
+        const first = json.errors?.[0];
+        const code = first?.code ?? `http_${response.status}`;
+        if (first?.category === "PAYMENT_METHOD_ERROR" || FRIENDLY[code]) {
+          throw new PaymentError(FRIENDLY[code] ?? "Your card was declined. Please try another card.", code, 402);
+        }
+        console.error("Square payment failed", response.status, code, first?.detail);
+        throw new PaymentError("Card payments aren\u2019t working right now. Nothing was charged; please contact the center office.", code, 502);
+      }
+      return {
+        paymentId: payment.id,
+        status: payment.status ?? "UNKNOWN",
+        receiptUrl: payment.receipt_url,
+        cardBrand: payment.card_details?.card?.card_brand,
+        last4: payment.card_details?.card?.last_4
+      };
+    }
+  };
+}
+function createPaymentsFromEnv(env = process.env, fetchImpl = fetch) {
+  const config = readSquareConfig(env);
+  return config ? createSquarePayments(config, fetchImpl) : void 0;
+}
+var BRANDS = { VISA: "Visa", MASTERCARD: "Mastercard", AMERICAN_EXPRESS: "Amex", DISCOVER: "Discover", DISCOVER_DINERS: "Diners Club", JCB: "JCB", CHINA_UNIONPAY: "UnionPay", SQUARE_GIFT_CARD: "Square gift card", INTERAC: "Interac", EFTPOS: "eftpos", FELICA: "FeliCa", EBT: "EBT" };
+function describeCard(result) {
+  const brand = result.cardBrand ? BRANDS[result.cardBrand] ?? "Card" : "Card";
+  return result.last4 ? `${brand} \u2022\u2022\u2022\u2022 ${result.last4} (Square)` : `${brand} (Square)`;
+}
+
 // apps/api/src/app.ts
 var attendanceSchema = z3.object({ status: z3.enum(["expected", "present", "went_home"]), signature: z3.string().optional() });
 var activitySchema = z3.object({ childIds: z3.array(z3.string()).min(1), type: z3.enum(["moment", "meal", "nap", "learning", "note", "incident"]), title: z3.string().min(1).max(80), body: z3.string().min(1).max(600), value: z3.string().max(80).optional(), mediaUrl: z3.string().optional() });
@@ -1361,6 +1464,7 @@ var centerSchema = z3.object({ name: z3.string().min(1).max(100).optional(), add
 var ratesSchema = z3.object({ registrationFee: z3.number().int().min(0).max(1e7), weeklyTuition: z3.number().int().min(0).max(1e7), lateFee: z3.number().int().min(0).max(1e7), miscFee: z3.number().int().min(0).max(1e7) });
 var classroomCreateSchema = z3.object({ name: z3.string().min(1).max(60), ageRange: z3.string().min(1).max(40), color: z3.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z3.number().int().min(1).max(100), ratioLimit: z3.number().int().min(1).max(30), rates: ratesSchema });
 var classroomUpdateSchema = z3.object({ name: z3.string().min(1).max(60).optional(), ageRange: z3.string().min(1).max(40).optional(), color: z3.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z3.number().int().min(1).max(100).optional(), ratioLimit: z3.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
+var paySchema = z3.object({ sourceId: z3.string().min(1).max(512), idempotencyKey: z3.string().min(8).max(45), verificationToken: z3.string().max(2048).optional() });
 var invoiceCreateSchema = z3.object({ childId: z3.string(), amount: z3.number().int().min(1).max(1e7), dueDate: z3.string().min(8).max(10), description: z3.string().min(1).max(120) });
 var timeEntrySchema = z3.object({ userId: z3.string(), clockIn: z3.string().datetime({ offset: true }), clockOut: z3.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
 var recordPaymentSchema = z3.object({ method: z3.string().min(1).max(60), reference: z3.string().max(60).optional(), amount: z3.number().int().min(1).max(1e7).optional() });
@@ -1421,7 +1525,7 @@ function parseBody(schema, body, res) {
   }
   return parsed.data;
 }
-function scopedDashboard(user, files) {
+function scopedDashboard(user, files, payments) {
   const data = store();
   const childIds = user.role === "parent" ? user.childIds : [];
   const classrooms = user.role === "teacher" ? data.classrooms.filter((room) => user.classroomIds.includes(room.id)) : user.role === "parent" ? data.classrooms.filter((room) => data.children.some((child) => childIds.includes(child.id) && child.classroomId === room.id)) : data.classrooms;
@@ -1459,6 +1563,7 @@ function scopedDashboard(user, files) {
     documents,
     attendanceLog,
     ...user.role === "parent" ? {} : { fileStorage: fileStorageInfo(files) },
+    ...payments && user.role !== "teacher" ? { payments: payments.info } : {},
     inspections: isAdmin ? data.inspections : [],
     complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [],
@@ -1490,6 +1595,15 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
       return void 0;
     }
   })();
+  const payments = "payments" in options ? options.payments : (() => {
+    try {
+      return createPaymentsFromEnv();
+    } catch (error) {
+      console.error(error);
+      return void 0;
+    }
+  })();
+  const charging = /* @__PURE__ */ new Set();
   const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : void 0);
   const accounts = {
     data,
@@ -1512,7 +1626,7 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
       const { created } = runWeeklyBilling(req.user.centerId);
       if (created.length) broadcast("invoice:updated", { generated: created.length });
     }
-    return res.json(scopedDashboard(req.user, files));
+    return res.json(scopedDashboard(req.user, files, payments));
   });
   app2.get("/api/shop", authenticate, async (req, res) => {
     const refresh = req.query.refresh === "1" && req.user.role === "admin";
@@ -1574,15 +1688,39 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
     if (!message.readBy.includes(req.user.id)) message.readBy.push(req.user.id);
     return res.json(message);
   });
-  app2.post("/api/invoices/:invoiceId/pay", authenticate, allow("admin", "parent"), (req, res) => {
+  app2.post("/api/invoices/:invoiceId/pay", authenticate, allow("admin", "parent"), asyncRoute(async (req, res) => {
     const invoice = store().invoices.find((item) => item.id === req.params.invoiceId && item.centerId === req.user.centerId && (req.user.role === "admin" || item.guardianId === req.user.id));
     if (!invoice) return res.status(404).json({ error: "not_found", message: "Invoice not found." });
-    invoice.status = "paid";
-    invoice.paidAt = (/* @__PURE__ */ new Date()).toISOString();
-    invoice.method = invoice.method ?? "Card on file";
-    broadcast("invoice:updated", invoice);
-    return res.json(invoice);
-  });
+    if (!payments) return res.status(503).json({ error: "payments_unavailable", message: "Online card payments aren\u2019t set up for this center yet. Please pay the center office directly." });
+    const body = parseBody(paySchema, req.body, res);
+    if (!body) return;
+    if (invoice.status === "paid") return res.status(409).json({ error: "already_paid", message: "This invoice is already paid." });
+    const key = `${invoice.centerId}:${invoice.id}`;
+    if (charging.has(key)) return res.status(409).json({ error: "payment_in_progress", message: "A payment for this invoice is already going through." });
+    charging.add(key);
+    try {
+      const result = await payments.charge({
+        sourceId: body.sourceId,
+        idempotencyKey: body.idempotencyKey,
+        verificationToken: body.verificationToken,
+        amountCents: invoice.amount,
+        referenceId: invoice.id,
+        note: `${store().center.name}: ${invoice.description}`
+      });
+      invoice.status = "paid";
+      invoice.paidAt = (/* @__PURE__ */ new Date()).toISOString();
+      invoice.method = describeCard(result);
+      invoice.reference = result.paymentId;
+      if (result.receiptUrl) invoice.receiptUrl = result.receiptUrl;
+      broadcast("invoice:updated", invoice);
+      return res.json(invoice);
+    } catch (error) {
+      if (error instanceof PaymentError) return res.status(error.status).json({ error: "payment_failed", code: error.code, message: error.message });
+      throw error;
+    } finally {
+      charging.delete(key);
+    }
+  }));
   app2.post("/api/invoices", authenticate, allow("admin"), (req, res) => {
     const body = parseBody(invoiceCreateSchema, req.body, res);
     if (!body) return;

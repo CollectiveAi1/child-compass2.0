@@ -987,3 +987,11 @@ a.button{text-decoration:none}
 .family-login-row b{display:block}
 .resend-invite{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .resend-invite small{font-size:11px;color:#647584}
+.square-pay{display:grid;gap:10px}
+.square-card-field{min-height:90px}
+.square-test-note{margin:0;padding:9px 12px;border-radius:12px;background:#fff6dc;color:#7a5a00;font-size:12px}
+.square-muted{margin:0;font-size:12px;color:#87939b}
+.square-error{margin:0;font-size:13px;color:#b42318}
+.billing-method .pay-office{font-size:11px;color:#4a5a70;margin:10px 0 0}
+.receipt-link{font-size:11px;font-weight:700;color:var(--accent,#2d6cdf);margin-left:8px}
+.card-payments-status{margin:4px 0 0;font-size:12px;color:#4a5a70}

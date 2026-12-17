@@ -168,6 +168,21 @@ export interface Invoice {
   // Payment # / ID entered when the payment is applied — how state subsidy
   // checks are reconciled against the county's remittance.
   reference?: string;
+  /** Square's receipt for a card payment made in the parent portal. */
+  receiptUrl?: string;
+}
+
+/**
+ * Online card payments, as the browser needs them. Only public values: the
+ * Square access token stays on the server.
+ */
+export interface PaymentsInfo {
+  provider: 'square';
+  /** sandbox takes Square's test cards only; production charges real cards. */
+  environment: 'sandbox' | 'production';
+  applicationId: string;
+  locationId: string;
+  currency: string;
 }
 
 export type EnrollmentStatus = 'inquiry' | 'toured' | 'waitlist' | 'approved' | 'enrolled' | 'declined';
@@ -438,6 +453,8 @@ export interface DashboardData {
   cacfpClaims: CacfpClaim[];
   documents: CenterDocument[];
   fileStorage?: FileStorageInfo;
+  /** Present for directors and families once Square card payments are set up. */
+  payments?: PaymentsInfo;
   attendanceLog: AttendanceEntry[];
   inspections: Inspection[];
   complaints: Complaint[];

@@ -57,6 +57,18 @@ Or import the repo at [vercel.com/new](https://vercel.com/new) — no build sett
 
 To turn on the **Shop** tab (the center’s Thinkific courses and products), also set `THINKIFIC_API_KEY` and `THINKIFIC_SUBDOMAIN`, plus `THINKIFIC_STORE_URL` if the school uses a custom domain, then redeploy. The key is used only by the API, which serves a cached, public-only catalog; purchases complete on Thinkific’s own checkout. For `npm run standalone`, set the same variables to bake a snapshot of the current catalog into the demo file.
 
+### Card payments (Square)
+
+Families pay invoices by card from the parent portal’s Billing tab. Square’s Web Payments SDK shows the card form in Square’s own frame, so card numbers never reach this app; the API charges the resulting one-time token for the invoice’s own amount (never an amount from the browser) and records the card brand, last four digits, Square payment ID and receipt link on the invoice. Declined cards leave the invoice due, a paid invoice can’t be charged again, and each attempt carries an idempotency key.
+
+1. In the [Square Developer Console](https://developer.squareup.com/apps), open the business’s application (or create one) and stay on the **Sandbox** tab.
+2. From **Credentials**, copy the **Application ID** (starts with `sandbox-`) and the **Access token**.
+3. From **Locations**, copy the **Location ID** of the location that should receive tuition.
+4. Set `SQUARE_APPLICATION_ID`, `SQUARE_ACCESS_TOKEN`, `SQUARE_LOCATION_ID` and `SQUARE_ENVIRONMENT=sandbox` in the project’s environment variables and redeploy. Pay with Square’s test card `4111 1111 1111 1111` (any future expiry, any CVV, any ZIP).
+5. To take real payments, switch to the **Production** tab, copy its Application ID, Access token and Location ID, set `SQUARE_ENVIRONMENT=production`, and redeploy.
+
+Without these variables the Billing tab tells families to pay the office, and directors keep recording payments by hand. The offline demo file never takes card payments.
+
 Serverless notes:
 
 - **Real-time sync**: Vercel functions can’t hold WebSocket connections, so the client automatically falls back from Socket.IO to 15-second polling. The self-hosted server (`npm start`) keeps full WebSocket sync.

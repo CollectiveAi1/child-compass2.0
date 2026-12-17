@@ -9,6 +9,7 @@ import { createThinkificShop, type ShopService } from './thinkific';
 import { createMemoryCenters, createSupabasePersistence, type CenterData } from './persistence';
 import { createSupabaseIdentity, type Identity } from './identity';
 import { canSee, createFileStorage, fileMeta, fileStorageInfo, registerFileRoutes, storageErrors, type FileStorage } from './files';
+import { createPaymentsFromEnv, describeCard, PaymentError, type PaymentService } from './square';
 import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
 /** Sends a live update to everyone signed in to one center. */
@@ -54,6 +55,7 @@ const centerSchema = z.object({ name: z.string().min(1).max(100).optional(), add
 const ratesSchema = z.object({ registrationFee: z.number().int().min(0).max(10_000_000), weeklyTuition: z.number().int().min(0).max(10_000_000), lateFee: z.number().int().min(0).max(10_000_000), miscFee: z.number().int().min(0).max(10_000_000) });
 const classroomCreateSchema = z.object({ name: z.string().min(1).max(60), ageRange: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100), ratioLimit: z.number().int().min(1).max(30), rates: ratesSchema });
 const classroomUpdateSchema = z.object({ name: z.string().min(1).max(60).optional(), ageRange: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100).optional(), ratioLimit: z.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
+const paySchema = z.object({ sourceId: z.string().min(1).max(512), idempotencyKey: z.string().min(8).max(45), verificationToken: z.string().max(2048).optional() });
 const invoiceCreateSchema = z.object({ childId: z.string(), amount: z.number().int().min(1).max(10_000_000), dueDate: z.string().min(8).max(10), description: z.string().min(1).max(120) });
 const timeEntrySchema = z.object({ userId: z.string(), clockIn: z.string().datetime({ offset: true }), clockOut: z.string().datetime({ offset: true }) }).refine(body => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: 'Clock-out must be after clock-in.' });
 // Optional amount adjusts the invoice to what was actually received (state
@@ -130,7 +132,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown, res: express.Response
   return parsed.data;
 }
 
-function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined) {
+function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined, payments?: PaymentService) {
   const data = store();
   const childIds = user.role === 'parent' ? user.childIds : [];
   const classrooms = user.role === 'teacher' ? data.classrooms.filter(room => user.classroomIds.includes(room.id)) : user.role === 'parent' ? data.classrooms.filter(room => data.children.some(child => childIds.includes(child.id) && child.classroomId === room.id)) : data.classrooms;
@@ -158,6 +160,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
     guardians: isAdmin ? data.users.filter(item => item.role === 'parent') : [],
     enrollments, events: data.events, meals, cacfpClaims, documents, attendanceLog,
     ...(user.role === 'parent' ? {} : { fileStorage: fileStorageInfo(files) }),
+    ...(payments && user.role !== 'teacher' ? { payments: payments.info } : {}),
     inspections: isAdmin ? data.inspections : [], complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [], correctiveActions: isAdmin ? data.correctiveActions : [],
     drills: isAdmin ? data.drills : [], complianceChecks: isAdmin ? data.complianceChecks : [],
@@ -187,6 +190,8 @@ export interface AppOptions {
   appUrl?: string;
   /** Private file storage for large uploads. Defaults to the Supabase bucket named in COMPASS_FILES_BUCKET; without it, files are kept inline up to 3 MB. */
   files?: FileStorage;
+  /** Square card payments. Defaults to the SQUARE_* environment variables; without them, families can't pay online. */
+  payments?: PaymentService;
 }
 
 const envDemo = () => process.env.COMPASS_DEMO_LOGIN === '1';
@@ -197,6 +202,11 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   const files = 'files' in options ? options.files : (() => {
     try { return createFileStorage(); } catch (error) { console.error(error); return undefined; }
   })();
+  const payments = 'payments' in options ? options.payments : (() => {
+    try { return createPaymentsFromEnv(); } catch (error) { console.error(error); return undefined; }
+  })();
+  // Invoices with a card charge in flight, so a double tap can't charge twice.
+  const charging = new Set<string>();
   const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
   const accounts: AccountContext = {
     data, identity,
@@ -224,7 +234,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       const { created } = runWeeklyBilling(req.user!.centerId);
       if (created.length) broadcast('invoice:updated', { generated: created.length });
     }
-    return res.json(scopedDashboard(req.user!, files));
+    return res.json(scopedDashboard(req.user!, files, payments));
   });
 
   // Thinkific storefront for every portal. Only admins may bypass the cache.
@@ -288,15 +298,38 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     return res.json(message);
   });
 
-  app.post('/api/invoices/:invoiceId/pay', authenticate, allow('admin', 'parent'), (req: AuthRequest, res) => {
+  // A family (or the director at the desk) pays an invoice by card through
+  // Square. The browser sends only Square's one-time card token; the amount
+  // always comes from the invoice itself.
+  app.post('/api/invoices/:invoiceId/pay', authenticate, allow('admin', 'parent'), asyncRoute(async (req: AuthRequest, res) => {
     const invoice = store().invoices.find(item => item.id === req.params.invoiceId && item.centerId === req.user!.centerId && (req.user!.role === 'admin' || item.guardianId === req.user!.id));
     if (!invoice) return res.status(404).json({ error: 'not_found', message: 'Invoice not found.' });
-    invoice.status = 'paid';
-    invoice.paidAt = new Date().toISOString();
-    invoice.method = invoice.method ?? 'Card on file';
-    broadcast('invoice:updated', invoice);
-    return res.json(invoice);
-  });
+    if (!payments) return res.status(503).json({ error: 'payments_unavailable', message: 'Online card payments aren’t set up for this center yet. Please pay the center office directly.' });
+    const body = parseBody(paySchema, req.body, res);
+    if (!body) return;
+    if (invoice.status === 'paid') return res.status(409).json({ error: 'already_paid', message: 'This invoice is already paid.' });
+    const key = `${invoice.centerId}:${invoice.id}`;
+    if (charging.has(key)) return res.status(409).json({ error: 'payment_in_progress', message: 'A payment for this invoice is already going through.' });
+    charging.add(key);
+    try {
+      const result = await payments.charge({
+        sourceId: body.sourceId, idempotencyKey: body.idempotencyKey, verificationToken: body.verificationToken,
+        amountCents: invoice.amount, referenceId: invoice.id, note: `${store().center.name}: ${invoice.description}`,
+      });
+      invoice.status = 'paid';
+      invoice.paidAt = new Date().toISOString();
+      invoice.method = describeCard(result);
+      invoice.reference = result.paymentId;
+      if (result.receiptUrl) invoice.receiptUrl = result.receiptUrl;
+      broadcast('invoice:updated', invoice);
+      return res.json(invoice);
+    } catch (error) {
+      if (error instanceof PaymentError) return res.status(error.status).json({ error: 'payment_failed', code: error.code, message: error.message });
+      throw error;
+    } finally {
+      charging.delete(key);
+    }
+  }));
 
   app.post('/api/invoices', authenticate, allow('admin'), (req: AuthRequest, res) => {
     const body = parseBody(invoiceCreateSchema, req.body, res);
