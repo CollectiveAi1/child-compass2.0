@@ -4,7 +4,8 @@ import type { PaymentsInfo, PlanId, PlanOffer, SubscriptionView } from '@compass
 import { PAST_DUE_GRACE_DAYS, PLANS, formatMoney } from '@compass/shared';
 import { Button, Modal } from '../../components/ui';
 import { useCancelSubscription, useChangePlan, useRefreshSubscription, useResumeSubscription, useSubscription, useSubscriptionCard, useSubscriptionCheckout } from '../../hooks/useCompass';
-import { attachCard, newIdempotencyKey, tokenizeCard, type SquareCard } from '../../lib/square';
+import { attachCard, newIdempotencyKey, storeDetails, tokenizeCard, type SquareCard } from '../../lib/square';
+import { useSession } from '../../lib/session';
 import { SectionHead } from './common';
 
 const longDate = (iso?: string) => iso ? new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) : '';
@@ -153,6 +154,7 @@ function SubscriptionCardModal({ payments, onClose }: { payments: PaymentsInfo; 
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const save = useSubscriptionCard();
+  const user = useSession(state => state.user);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,7 +171,7 @@ function SubscriptionCardModal({ payments, onClose }: { payments: PaymentsInfo; 
     if (!card.current) return;
     setError('');
     try {
-      const sourceId = await tokenizeCard(card.current);
+      const sourceId = await tokenizeCard(card.current, storeDetails(user ?? undefined));
       await save.mutateAsync({ sourceId, idempotencyKey: idempotencyKey.current });
       onClose();
     } catch (reason) {

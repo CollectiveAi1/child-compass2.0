@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { Invoice, PaymentsInfo } from '@compass/shared';
 import { formatMoney } from '@compass/shared';
 import { usePayment } from '../hooks/useCompass';
-import { attachCard, newIdempotencyKey, tokenizeCard, type SquareCard } from '../lib/square';
+import { attachCard, newIdempotencyKey, tokenizeCard, chargeDetails, type SquareCard } from '../lib/square';
+import { useSession } from '../lib/session';
 import { Button, Modal } from './ui';
 
 /** Card payment for one invoice through Square. */
@@ -14,6 +15,7 @@ export function SquarePayModal({ invoice, payments, onClose }: { invoice: Invoic
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const pay = usePayment();
+  const user = useSession(state => state.user);
 
   useEffect(() => {
     let cancelled = false;
@@ -30,7 +32,7 @@ export function SquarePayModal({ invoice, payments, onClose }: { invoice: Invoic
     if (!card.current) return;
     setError('');
     try {
-      const sourceId = await tokenizeCard(card.current);
+      const sourceId = await tokenizeCard(card.current, chargeDetails(invoice.amount, payments.currency, user ?? undefined));
       await pay.mutateAsync({ invoiceId: invoice.id, sourceId, idempotencyKey: idempotencyKey.current });
       onClose();
     } catch (reason) {

@@ -49,6 +49,19 @@ describe('Square card payment', () => {
     expect(body.sourceId).toBe('cnon:card-nonce-ok');
     expect(body.idempotencyKey.length).toBeGreaterThanOrEqual(8);
     expect(body.amount).toBeUndefined();
+    // Square's SDK needs buyer-verification details on tokenize, or it rejects valid cards.
+    expect(square.tokenize).toHaveBeenCalledWith({ amount: '1240.00', currencyCode: 'USD', intent: 'CHARGE', customerInitiated: true, sellerKeyedIn: false, billingContact: { givenName: 'Alex', familyName: 'Morgan', email: 'p@x.test' } });
+  });
+
+  it('shows Square\u2019s own reason when the card form rejects the entry', async () => {
+    square.tokenize.mockResolvedValue({ status: 'Invalid', errors: [{ type: 'VALIDATION_ERROR', field: 'cardNumber', message: 'Card number is not valid' }] });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal();
+    await userEvent.click(await screen.findByRole('button', { name: 'Pay $1,240.00' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Card number is not valid');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('shows a decline and stays open', async () => {
