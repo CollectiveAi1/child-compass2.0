@@ -133,7 +133,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown, res: express.Response
   return parsed.data;
 }
 
-function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined, payments?: PaymentService) {
+function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined, payments?: PaymentService, plansAvailable = false) {
   const data = store();
   const childIds = user.role === 'parent' ? user.childIds : [];
   const classrooms = user.role === 'teacher' ? data.classrooms.filter(room => user.classroomIds.includes(room.id)) : user.role === 'parent' ? data.classrooms.filter(room => data.children.some(child => childIds.includes(child.id) && child.classroomId === room.id)) : data.classrooms;
@@ -166,6 +166,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
     ...(user.role === 'parent' ? {} : { fileStorage: fileStorageInfo(files) }),
     ...(payments && user.role !== 'teacher' ? { payments: payments.info } : {}),
     ...(lock ? { lock } : {}),
+    ...(isAdmin && plansAvailable ? { plansAvailable: true } : {}),
     inspections: isAdmin ? data.inspections : [], complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [], correctiveActions: isAdmin ? data.correctiveActions : [],
     drills: isAdmin ? data.drills : [], complianceChecks: isAdmin ? data.complianceChecks : [],
@@ -209,11 +210,16 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   const files = 'files' in options ? options.files : (() => {
     try { return createFileStorage(); } catch (error) { console.error(error); return undefined; }
   })();
-  const payments = 'payments' in options ? options.payments : (() => {
-    try { return createPaymentsFromEnv(); } catch (error) { console.error(error); return undefined; }
-  })();
   const subscriptions = 'subscriptions' in options ? options.subscriptions : (() => {
     try { return createSubscriptionsFromEnv(); } catch (error) { console.error(error); return undefined; }
+  })();
+  // Family card payments charge into the one Square account set here. Once
+  // centers subscribe (many centers, one Square account), that would send every
+  // center's tuition to the platform's account, so it stays off unless
+  // SQUARE_FAMILY_PAYMENTS=on says this server runs one center's own Square.
+  const payments = 'payments' in options ? options.payments : (() => {
+    if (subscriptions && process.env.SQUARE_FAMILY_PAYMENTS?.trim().toLowerCase() !== 'on') return undefined;
+    try { return createPaymentsFromEnv(); } catch (error) { console.error(error); return undefined; }
   })();
   // Invoices with a card charge in flight, so a double tap can't charge twice.
   const charging = new Set<string>();
@@ -252,7 +258,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       const { created } = runWeeklyBilling(req.user!.centerId);
       if (created.length) broadcast('invoice:updated', { generated: created.length });
     }
-    return res.json(scopedDashboard(req.user!, files, payments));
+    return res.json(scopedDashboard(req.user!, files, payments, Boolean(subscriptions)));
   });
 
   // Thinkific storefront for every portal. Only admins may bypass the cache.

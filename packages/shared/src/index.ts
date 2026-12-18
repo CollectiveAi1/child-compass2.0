@@ -170,6 +170,8 @@ export interface SubscriptionView {
   enrolled: number;
   limit?: number;
   lock?: 'canceled' | 'paused' | 'past_due';
+  /** Square's card form settings for saving a new subscription card, when SQUARE_APPLICATION_ID is set. */
+  cardForm?: PaymentsInfo;
 }
 
 // Fee schedule attached to a classroom, in cents. Weekly tuition drives
@@ -577,6 +579,8 @@ export interface DashboardData {
   payments?: PaymentsInfo;
   /** Set while the center's subscription is locked (directors see the dashboard read-only). */
   lock?: 'canceled' | 'paused' | 'past_due';
+  /** Directors only: the server sells Child Care Compass plans through Square. */
+  plansAvailable?: boolean;
   attendanceLog: AttendanceEntry[];
   inspections: Inspection[];
   complaints: Complaint[];

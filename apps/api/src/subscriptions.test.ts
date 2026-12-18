@@ -455,4 +455,35 @@ describe('center subscriptions', () => {
     const { app } = createApp(undefined, shop, { data: createMemoryCenters(), identity: auth.identity, demoLogin: false, openSignup: true, appUrl: 'https://compass.test', subscriptions: undefined });
     expect((await request(app).post('/api/square/webhook').send('{}')).status).toBe(503);
   });
+
+  it('keeps family card payments off once centers subscribe, unless turned on', async () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, { SQUARE_APPLICATION_ID: 'sandbox-sq0idb-test', SQUARE_ACCESS_TOKEN: 'sandbox-token', SQUARE_LOCATION_ID: 'LOC1', SQUARE_ENVIRONMENT: 'sandbox' });
+    try {
+      const make = () => {
+        const id = fakeIdentity();
+        const config = readSubscriptionConfig({ ...env, SQUARE_APPLICATION_ID: 'sandbox-sq0idb-test' })!;
+        const square = fakeSquare();
+        const { app } = createApp(undefined, shop, { data: createMemoryCenters(), identity: id.identity, demoLogin: false, appUrl: 'https://compass.test', subscriptions: { config, client: square.client } });
+        return { app, square, linkFor: id.linkFor };
+      };
+      const ctx = make();
+      const { subscription } = ctx.square.subscribe({ email: 'ada@sunny.test' });
+      expect((await deliver(ctx as never, subscriptionEvent(subscription))).body.result).toBe('opened');
+      const session = (await request(ctx.app).post('/api/auth/accept').send({ accessToken: ctx.linkFor('ada@sunny.test'), password: 'correct horse battery' })).body;
+      expect((await request(ctx.app).get('/api/dashboard').set(auth(session.token))).body.payments).toBeUndefined();
+      // The director can still save a subscription card with Square's form.
+      expect((await request(ctx.app).get('/api/subscription').set(auth(session.token))).body.cardForm).toMatchObject({ applicationId: 'sandbox-sq0idb-test', locationId: 'LOC1' });
+
+      process.env.SQUARE_FAMILY_PAYMENTS = 'on';
+      const on = make();
+      const second = on.square.subscribe({ email: 'bo@sunny.test' });
+      expect((await deliver(on as never, subscriptionEvent(second.subscription))).body.result).toBe('opened');
+      const other = (await request(on.app).post('/api/auth/accept').send({ accessToken: on.linkFor('bo@sunny.test'), password: 'correct horse battery' })).body;
+      expect((await request(on.app).get('/api/dashboard').set(auth(other.token))).body.payments).toMatchObject({ provider: 'square' });
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
+    }
+  });
 });

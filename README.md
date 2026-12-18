@@ -69,6 +69,39 @@ Families pay invoices by card from the parent portal’s Billing tab. Square’s
 
 Without these variables the Billing tab tells families to pay the office, and directors keep recording payments by hand. The offline demo file never takes card payments.
 
+Family card payments charge into the single Square account set here. Once center subscriptions are on (below), many centers share this server, so family card payments stay off unless `SQUARE_FAMILY_PAYMENTS=on` confirms the server runs one center's own Square account.
+
+### Center subscriptions (Square)
+
+Centers pay a monthly Child Care Compass plan through Square: **Essentials** ($89/month, up to 75 enrolled children) and **Professional** ($149/month, up to 200 children, adds the Financial and CACFP reports). Square is the record of who paid; the app mirrors it.
+
+- **New center:** a subscriber pays on Square's checkout (the plan links on the marketing site, or **See plans and subscribe** on the sign-in page). Square calls `POST /api/square/webhook`; once Square shows the first invoice paid, the app opens a center named for the subscriber's business, makes them its director on the plan they bought, and emails them a link to set a password and sign in (the Supabase invite email, which you can reword under Authentication → Email Templates → Invite user). A center is never opened before payment is verified.
+- **Existing center:** a director with no plan picks one on the **Subscription** tab, pays on Square's checkout with their sign-in email, and the subscription joins their center.
+- **Monthly charges:** Square charges the saved card each month. When a charge fails, Square emails the subscriber the invoice and the center shows **Payment due** with Square's pay link. After 14 days unpaid the center becomes read-only: the director can still read everything and fix billing, staff and families see a paused message. Paying the invoice turns it back on.
+- **Upgrade / downgrade:** from the Subscription tab. Square bills the new price from the next billing date; an upgrade's higher child limit and reports apply immediately, a downgrade waits for the billing date and is refused while more children are enrolled than the smaller plan covers.
+- **Cancel:** takes effect at the end of the paid month and can be taken back until then. After that the center is read-only.
+- **Enrollment limits:** adding a child or enrolling an application past the plan's limit is refused with a message to upgrade.
+- **New card:** directors save one in Square's card form on the Subscription tab (needs `SQUARE_APPLICATION_ID`).
+
+Setup, in Square sandbox first:
+
+1. Create the plan: `SQUARE_ACCESS_TOKEN=... SQUARE_LOCATION_ID=... node scripts/square-setup.mjs --links` (run on your own computer) prints the two plan **variation** IDs and a checkout link for each. If the plan already exists in Square Dashboard, use its variation IDs instead.
+2. In the Developer Console → the application → **Webhooks** → **Subscriptions**, add an endpoint at `https://<your domain>/api/square/webhook` with the events `subscription.created`, `subscription.updated`, `invoice.payment_made`, `invoice.scheduled_charge_failed` and `invoice.updated`, and copy its **Signature key**.
+3. Set the variables below, apply `supabase/migrations/20261218090000_compass_subscriptions.sql`, and redeploy.
+4. Subscribe with Square's test card `4111 1111 1111 1111`. Use the sandbox's **Send test event**, or `POST /api/square/sync` with header `x-compass-ops-key`, to re-read every subscription (this also brings in anyone who subscribed before the webhook was set up).
+
+| Variable | What it is |
+| --- | --- |
+| `SQUARE_ACCESS_TOKEN`, `SQUARE_LOCATION_ID`, `SQUARE_ENVIRONMENT`, `SQUARE_APPLICATION_ID` | Shared with card payments above |
+| `SQUARE_WEBHOOK_SIGNATURE_KEY` | The webhook subscription's signature key (secret) |
+| `SQUARE_WEBHOOK_URL` | The exact notification URL saved in Square |
+| `SQUARE_PLAN_ESSENTIALS_ID`, `SQUARE_PLAN_PROFESSIONAL_ID` | Plan variation IDs (comma-separated if a plan has more than one) |
+| `SQUARE_CHECKOUT_ESSENTIALS_URL`, `SQUARE_CHECKOUT_PROFESSIONAL_URL` | Optional: the public checkout links shown on the sign-in page |
+| `COMPASS_OPS_KEY` | Optional secret that unlocks `POST /api/square/sync` |
+| `COMPASS_OPEN_SIGNUP` | Free center sign-up is off while subscriptions are on; `1` turns it back on |
+
+A half-finished setup (some of the required variables set, some missing) logs which ones are missing and leaves subscriptions off.
+
 Serverless notes:
 
 - **Real-time sync**: Vercel functions can’t hold WebSocket connections, so the client automatically falls back from Socket.IO to 15-second polling. The self-hosted server (`npm start`) keeps full WebSocket sync.

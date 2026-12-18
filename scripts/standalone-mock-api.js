@@ -211,6 +211,9 @@
       // The offline demo has no Square account, so card payments are off.
       return json({ error: 'payments_unavailable', message: 'Online card payments aren’t set up in the offline demo. Pay the center office directly.' }, 503);
     }
+    // Subscriptions live in Square, which the offline demo has no account for.
+    if (path === '/subscription' && method === 'GET' && user.role === 'admin') return json({ available: false, plans: [], enrolled: 0 });
+    if (path.startsWith('/subscription/') && method === 'POST') return json({ error: 'subscriptions_unavailable', message: 'Subscriptions aren’t available in the offline demo.' }, 503);
     if ((match = path.match(/^\/invoices\/([^/]+)\/record-payment$/)) && method === 'POST' && user.role === 'admin') {
       const invoice = db.invoices.find(item => item.id === match[1]);
       if (!invoice) return notFound('Invoice not found.');

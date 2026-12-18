@@ -221,6 +221,7 @@ export function registerSubscriptionRoutes(app: Express, accounts: AccountContex
       ...(center.subscription ? { subscription: center.subscription } : {}),
       ...(limit !== undefined ? { limit } : {}),
       ...(lock ? { lock } : {}),
+      ...(service?.config.cardForm ? { cardForm: service.config.cardForm } : {}),
     };
   };
   const unavailable = (res: Response) => res.status(503).json({ error: 'subscriptions_unavailable', message: 'Subscriptions through Square aren’t set up on this server yet.' });

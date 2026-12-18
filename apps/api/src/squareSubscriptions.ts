@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { CenterSubscription, PlanId, SubscriptionStatus } from '@compass/shared';
+import type { CenterSubscription, PaymentsInfo, PlanId, SubscriptionStatus } from '@compass/shared';
 import { PLAN_ORDER } from '@compass/shared';
 import { describeCard, type SquareEnvironment } from './square';
 
@@ -37,6 +37,8 @@ export interface SubscriptionConfig {
   planVariation: Record<PlanId, string>;
   checkoutUrls: Partial<Record<PlanId, string>>;
   opsKey?: string;
+  /** Square's card form, for directors saving a new card; needs SQUARE_APPLICATION_ID. */
+  cardForm?: PaymentsInfo;
 }
 
 const splitIds = (value?: string) => (value ?? '').split(',').map(item => item.trim()).filter(Boolean);
@@ -72,7 +74,12 @@ export function readSubscriptionConfig(env: NodeJS.ProcessEnv = process.env): Su
   const professionalUrl = url(env.SQUARE_CHECKOUT_PROFESSIONAL_URL);
   if (essentialsUrl) checkoutUrls.essentials = essentialsUrl;
   if (professionalUrl) checkoutUrls.professional = professionalUrl;
+  const applicationId = env.SQUARE_APPLICATION_ID?.trim();
+  const cardForm: PaymentsInfo | undefined = applicationId && applicationId.startsWith('sandbox-') === (environment === 'sandbox')
+    ? { provider: 'square', environment, applicationId, locationId: env.SQUARE_LOCATION_ID!.trim(), currency: 'USD' }
+    : undefined;
   return {
+    ...(cardForm ? { cardForm } : {}),
     accessToken: env.SQUARE_ACCESS_TOKEN!.trim(), locationId: env.SQUARE_LOCATION_ID!.trim(), environment,
     signatureKey: signatureKey!, notificationUrl: notificationUrl!, variations,
     planVariation: { essentials: essentials[0]!, professional: professional[0]! },

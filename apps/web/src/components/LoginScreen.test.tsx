@@ -39,4 +39,11 @@ describe('LoginScreen with real accounts', () => {
     expect(screen.queryByRole('button', { name: /set up your center/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /try the demo/i })).toBeInTheDocument();
   });
+
+  it('sends new centers to Square’s checkout when plans are for sale', async () => {
+    const plans = [{ id: 'essentials' as const, name: 'Essentials', monthlyPrice: 8900, childLimit: 75, features: ['Up to 75 enrolled children', 'Core center tools'], checkoutUrl: 'https://square.link/u/essentials' }];
+    render(<LoginScreen onLogin={vi.fn()} loading={false} error="" config={{ demo: false, password: true, signup: false, plans }} />);
+    await userEvent.click(screen.getByRole('button', { name: /see plans and subscribe/i }));
+    expect(screen.getByRole('link', { name: /Essentials/ })).toHaveAttribute('href', 'https://square.link/u/essentials');
+  });
 });

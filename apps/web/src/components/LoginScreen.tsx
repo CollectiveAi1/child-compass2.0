@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, Building2, GraduationCap, Heart, LockKeyhole, Sparkles } from 'lucide-react';
-import type { AuthConfig, Role } from '@compass/shared';
+import type { AuthConfig, PlanOffer, Role } from '@compass/shared';
+import { formatMoney } from '@compass/shared';
 import { forgotPassword, openCenter } from '../lib/api';
 import { Button, Logo, spring } from './ui';
 
@@ -12,7 +13,7 @@ const roles = [
 ];
 
 const DEMO_ONLY: AuthConfig = { demo: true, password: false, signup: false };
-type View = 'demo' | 'signin' | 'forgot' | 'signup';
+type View = 'demo' | 'signin' | 'forgot' | 'signup' | 'plans';
 
 const failure = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 
@@ -30,7 +31,8 @@ export function LoginScreen({ onLogin, loading, error, config = DEMO_ONLY }: { o
     <section className="login-panel">
       {!config.demo && !config.password ? <div className="login-form-card"><p className="eyebrow">Almost ready</p><h2>Sign-in is being set up</h2><p className="muted">Your center’s accounts aren’t switched on yet. Please check back soon.</p></div> : null}
       {view === 'demo' && config.demo ? <DemoPicker onLogin={onLogin} loading={loading} error={error} onSignIn={config.password ? () => setView('signin') : undefined}/> : null}
-      {view === 'signin' ? <PasswordSignIn onLogin={onLogin} loading={loading} error={error} onForgot={() => setView('forgot')} onSignup={config.signup ? () => setView('signup') : undefined} onDemo={config.demo ? () => setView('demo') : undefined}/> : null}
+      {view === 'signin' ? <PasswordSignIn onLogin={onLogin} loading={loading} error={error} onForgot={() => setView('forgot')} onSignup={config.signup ? () => setView('signup') : undefined} onPlans={config.plans?.length ? () => setView('plans') : undefined} onDemo={config.demo ? () => setView('demo') : undefined}/> : null}
+      {view === 'plans' && config.plans?.length ? <Plans plans={config.plans} onBack={() => setView('signin')}/> : null}
       {view === 'forgot' ? <ForgotPassword onBack={() => setView('signin')}/> : null}
       {view === 'signup' ? <OpenCenter onBack={() => setView('signin')}/> : null}
     </section>
@@ -53,7 +55,7 @@ function DemoPicker({ onLogin, loading, error, onSignIn }: { onLogin: (email: st
   </div>;
 }
 
-function PasswordSignIn({ onLogin, loading, error, onForgot, onSignup, onDemo }: { onLogin: (email: string, password: string) => Promise<void>; loading: boolean; error: string; onForgot: () => void; onSignup?: () => void; onDemo?: () => void }) {
+function PasswordSignIn({ onLogin, loading, error, onForgot, onSignup, onPlans, onDemo }: { onLogin: (email: string, password: string) => Promise<void>; loading: boolean; error: string; onForgot: () => void; onSignup?: () => void; onPlans?: () => void; onDemo?: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const submit = (event: FormEvent) => { event.preventDefault(); void onLogin(email.trim(), password); };
@@ -66,6 +68,7 @@ function PasswordSignIn({ onLogin, loading, error, onForgot, onSignup, onDemo }:
     </form>
     <p className="login-switch"><button type="button" className="text-link" onClick={onForgot}>Forgot your password?</button></p>
     {onSignup ? <p className="login-switch">New to Child Care Compass? <button type="button" className="text-link" onClick={onSignup}>Set up your center</button></p> : null}
+    {onPlans && !onSignup ? <p className="login-switch">New to Child Care Compass? <button type="button" className="text-link" onClick={onPlans}>See plans and subscribe</button></p> : null}
     {onDemo ? <p className="login-switch"><button type="button" className="text-link" onClick={onDemo}>Try the demo</button></p> : null}
   </div>;
 }
@@ -102,6 +105,16 @@ function OpenCenter({ onBack }: { onBack: () => void }) {
       {state.error ? <div className="form-error" role="alert">{state.error}</div> : null}
       <Button type="submit" className="button-primary login-button" disabled={state.busy}>{state.busy ? 'Setting up…' : 'Create my center'}<ArrowRight size={18}/></Button>
     </form>}
+    <p className="login-switch"><button type="button" className="text-link" onClick={onBack}><ArrowLeft size={14}/> Back to sign in</button></p>
+  </div>;
+}
+
+/** The plans for sale, each opening Square's checkout. Square's payment opens the center and emails its login. */
+function Plans({ plans, onBack }: { plans: PlanOffer[]; onBack: () => void }) {
+  return <div className="login-form-card"><p className="eyebrow">Plans</p><h2>Start your center</h2><p className="muted">Subscribe on Square’s secure checkout. Once your payment goes through we email you a link to set your password and sign in.</p>
+    <div className="login-plans">{plans.map(plan => <a key={plan.id} className="login-plan" href={plan.checkoutUrl} target="_blank" rel="noreferrer">
+      <strong>{plan.name}</strong><span>{formatMoney(plan.monthlyPrice)}/month · up to {plan.childLimit} children</span><small>{plan.features.slice(1, 4).join(' · ')}</small>
+    </a>)}</div>
     <p className="login-switch"><button type="button" className="text-link" onClick={onBack}><ArrowLeft size={14}/> Back to sign in</button></p>
   </div>;
 }

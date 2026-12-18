@@ -10,6 +10,7 @@ import { useActivity, useAttendance, useClockIn, useClockOut, useDashboard, useM
 import { FileCabinet, FileList } from '../components/FileCabinet';
 import { firstName } from '../lib/format';
 import { useSession } from '../lib/session';
+import { lockedMessage } from '../lib/api';
 import { MOMENT_TOKEN } from '../assets/momentPhoto';
 
 const nav = [
@@ -86,7 +87,7 @@ function HandoverModal({ child, onClose }: { child: Child; onClose: () => void }
 }
 
 export function TeacherPortal() {
-  const { data, isError, refetch } = useDashboard(); const user = useSession(state => state.user)!; const clear = useSession(state => state.clear); const [active, setActive] = useState('today'); const [quick, setQuick] = useState(false); const [handover, setHandover] = useState<Child | null>(null); const [message, setMessage] = useState(''); const [conversationId, setConversationId] = useState<string | null>(null); const send = useMessage(); const attendance = useAttendance(); const mode = timeMode();
+  const { data, error, isError, refetch } = useDashboard(); const user = useSession(state => state.user)!; const clear = useSession(state => state.clear); const [active, setActive] = useState('today'); const [quick, setQuick] = useState(false); const [handover, setHandover] = useState<Child | null>(null); const [message, setMessage] = useState(''); const [conversationId, setConversationId] = useState<string | null>(null); const send = useMessage(); const attendance = useAttendance(); const mode = timeMode();
   const columns = useMemo(() => ({ expected: data?.children.filter(child => child.attendanceStatus === 'expected') || [], present: data?.children.filter(child => child.attendanceStatus === 'present') || [], went_home: data?.children.filter(child => child.attendanceStatus === 'went_home') || [] }), [data]);
   // A conversation exists for every child with a linked guardian, plus any child with message history.
   const conversations = data ? data.children.filter(child => child.guardianIds.length || data.messages.some(item => item.childId === child.id)) : [];
@@ -94,7 +95,7 @@ export function TeacherPortal() {
   const thread = data && activeChild ? data.messages.filter(item => item.childId === activeChild.id) : [];
   // Opening a conversation clears its unread badge everywhere.
   useMarkThreadRead(active === 'messages' ? thread : undefined, user.id);
-  if (!data) return isError ? <ErrorScreen onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
+  if (!data) return isError ? <ErrorScreen message={lockedMessage(error)} onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
   const move = async (child: Child) => { if (child.attendanceStatus === 'present') return setHandover(child); await attendance.mutateAsync({ childId: child.id, status: nextAttendanceStatus(child.attendanceStatus) }); chime(); };
   const room = data.classrooms[0]; const ratio = Math.ceil(data.stats.present / Math.max(data.stats.staffOnSite, 1));
   const unreadFor = (childId: string) => data.messages.filter(item => item.childId === childId && item.senderId !== user.id && !item.readBy.includes(user.id)).length;

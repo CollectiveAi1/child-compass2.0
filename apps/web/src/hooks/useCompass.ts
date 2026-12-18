@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
-import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus } from '@compass/shared';
+import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
 import { uploadCenterFile, type FileDetails } from '../lib/files';
 import { useSession } from '../lib/session';
@@ -136,4 +136,34 @@ export function useMarkThreadRead(thread: Message[] | undefined, userId: string)
     thread?.filter(message => message.senderId !== userId && !message.readBy.includes(userId) && !seen.current.has(message.id))
       .forEach(message => { seen.current.add(message.id); mutate({ messageId: message.id }); });
   }, [thread, userId, mutate]);
+}
+
+// ---- Center subscription (directors) ----
+
+/** The center's plan and billing, straight from the server's copy of Square's record. */
+export function useSubscription() {
+  const token = useSession(state => state.token)!;
+  return useQuery({ queryKey: ['subscription'], queryFn: () => api<SubscriptionView>('/subscription', {}, token), staleTime: 10_000 });
+}
+
+function useSubscriptionChange<TVariables>(path: string, body: (value: TVariables) => unknown = () => ({})) {
+  const token = useSession(state => state.token)!;
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (value: TVariables) => api<SubscriptionView>(`/subscription${path}`, { method: 'POST', body: JSON.stringify(body(value)) }, token),
+    onSuccess: view => {
+      client.setQueryData(['subscription'], view);
+      void client.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
+
+export const useRefreshSubscription = () => useSubscriptionChange<void>('/refresh');
+export const useChangePlan = () => useSubscriptionChange<{ plan: PlanId }>('/plan', v => v);
+export const useCancelSubscription = () => useSubscriptionChange<void>('/cancel');
+export const useResumeSubscription = () => useSubscriptionChange<void>('/resume');
+export const useSubscriptionCard = () => useSubscriptionChange<{ sourceId: string; idempotencyKey: string; verificationToken?: string }>('/card', v => v);
+export function useSubscriptionCheckout() {
+  const token = useSession(state => state.token)!;
+  return useMutation({ mutationFn: (plan: PlanId) => api<{ url: string; email: string }>('/subscription/checkout', { method: 'POST', body: JSON.stringify({ plan }) }, token) });
 }
