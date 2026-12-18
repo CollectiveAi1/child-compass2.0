@@ -37,6 +37,11 @@ export function userFromToken(token: string): User | undefined {
   } catch { return undefined; }
 }
 
+/** The role a session token was issued for, without loading any records. */
+export function roleFromToken(token: string): Role | undefined {
+  try { return (jwt.verify(token, secret()) as Claims).role; } catch { return undefined; }
+}
+
 export const bearerToken = (req: Request) => req.headers.authorization?.replace(/^Bearer\s+/i, '') || undefined;
 
 /** Puts the token's center in res.locals.centerId for the center store, or answers 401. */

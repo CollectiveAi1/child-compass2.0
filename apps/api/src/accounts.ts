@@ -1,6 +1,6 @@
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
 import { z } from 'zod';
-import type { AuthConfig, Child, InviteResult, User } from '@compass/shared';
+import type { AuthConfig, Child, InviteResult, PlanOffer, User } from '@compass/shared';
 import { hasPrivateSecret, signUser } from './auth';
 import { IdentityError, type Identity } from './identity';
 import { CenterNotFound, type CenterData } from './persistence';
@@ -21,6 +21,8 @@ export interface AccountContext {
   openSignup: boolean;
   /** Where invite and reset emails send people back to. */
   appUrl(req: Request): string;
+  /** Plans with a public Square checkout link, for the sign-in page. */
+  plans?: () => PlanOffer[];
 }
 
 export const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -119,7 +121,8 @@ export function registerAccountRoutes(app: Express, ctx: AccountContext) {
   const limited = rateLimit(10, 60_000);
 
   app.get('/api/auth/config', (_req, res) => {
-    const config: AuthConfig = { demo: ctx.demoLogin, password: realSignIn(), signup: realSignIn() && ctx.openSignup };
+    const plans = ctx.plans?.() ?? [];
+    const config: AuthConfig = { demo: ctx.demoLogin, password: realSignIn(), signup: realSignIn() && ctx.openSignup, ...(plans.length ? { plans } : {}) };
     res.json(config);
   });
 

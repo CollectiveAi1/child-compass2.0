@@ -31,6 +31,8 @@ export interface AuthConfig {
   password: boolean;
   /** Anyone may open a new center from the sign-in page. */
   signup: boolean;
+  /** Plans a new center can subscribe to, each with its Square checkout link. */
+  plans?: PlanOffer[];
 }
 
 /** One invite email sent (or not) as part of adding staff or a parent. */
@@ -50,6 +52,126 @@ export interface Center {
   // When on, the current week's tuition invoices generate automatically from
   // each classroom's saved weekly rate.
   autoWeeklyBilling: boolean;
+  /**
+   * The center's Child Care Compass subscription, kept in step with Square.
+   * Centers opened before subscriptions (and the demo) have none: no plan
+   * limits apply to them.
+   */
+  subscription?: CenterSubscription;
+}
+
+// ---- Center subscriptions (Square) ----
+
+export type PlanId = 'essentials' | 'professional';
+
+export interface PlanDefinition {
+  id: PlanId;
+  name: string;
+  /** Monthly price in cents. */
+  monthlyPrice: number;
+  /** Most children a center on this plan can have enrolled. */
+  childLimit: number;
+  features: string[];
+}
+
+export const PLANS: Record<PlanId, PlanDefinition> = {
+  essentials: {
+    id: 'essentials', name: 'Essentials', monthlyPrice: 8900, childLimit: 75,
+    features: ['Up to 75 enrolled children', 'Core center tools', 'Parent communication', 'Standard reporting', 'Email support'],
+  },
+  professional: {
+    id: 'professional', name: 'Professional', monthlyPrice: 14900, childLimit: 200,
+    features: ['Up to 200 enrolled children', 'Everything in Essentials', 'Advanced reporting', 'Priority support', 'Training'],
+  },
+};
+
+export const PLAN_ORDER: PlanId[] = ['essentials', 'professional'];
+
+/** Reports that come with Professional only (ids from the Reports tab). */
+export const ADVANCED_REPORTS = ['financial', 'cacfp'];
+
+/**
+ * active: paid up · past_due: the latest monthly charge failed or is unpaid
+ * past its due date · paused / canceled: no service · pending: starts later.
+ */
+export type SubscriptionStatus = 'active' | 'past_due' | 'paused' | 'canceled' | 'pending';
+
+export interface CenterSubscription {
+  plan: PlanId;
+  status: SubscriptionStatus;
+  squareSubscriptionId: string;
+  squareCustomerId: string;
+  /** Square's own status word, for support. */
+  squareStatus: string;
+  /** The date paid through (the next charge happens after it). */
+  paidThrough?: string;
+  /** Set when the director canceled: service stops after this date. */
+  cancelsOn?: string;
+  /** A plan change waiting for the next billing date. */
+  pendingPlan?: PlanId;
+  pendingPlanOn?: string;
+  /** Due date of the unpaid monthly invoice, while past due. */
+  pastDueSince?: string;
+  /** Square's page where the open invoice can be paid. */
+  openInvoiceUrl?: string;
+  /** The card Square charges each month, e.g. "Visa •••• 1111". */
+  card?: string;
+  /** The center was opened by its Square checkout (not an existing center that subscribed). */
+  openedBySquare?: boolean;
+  /** When the director's login email went out, for a center Square opened. */
+  welcomeSentAt?: string;
+  /** Set when the center could not be finished on its own, with what to do. */
+  setupIssue?: string;
+  updatedAt: string;
+}
+
+/** Days a past-due center keeps working before it locks. */
+export const PAST_DUE_GRACE_DAYS = 14;
+
+/** The plan whose limits apply now: an upgrade counts as soon as it is ordered. */
+export function effectivePlan(subscription: CenterSubscription): PlanId {
+  if (subscription.pendingPlan && PLAN_ORDER.indexOf(subscription.pendingPlan) > PLAN_ORDER.indexOf(subscription.plan)) return subscription.pendingPlan;
+  return subscription.plan;
+}
+
+/** Most children the center may enroll, or undefined when no plan applies. */
+export function childLimitFor(center: Pick<Center, 'subscription'>): number | undefined {
+  return center.subscription ? PLANS[effectivePlan(center.subscription)].childLimit : undefined;
+}
+
+/** Whether the center has a plan that includes a Professional feature (no plan: everything). */
+export function hasAdvancedReporting(center: Pick<Center, 'subscription'>): boolean {
+  return !center.subscription || effectivePlan(center.subscription) === 'professional';
+}
+
+/** Why a center is locked, or undefined while it may be used. */
+export function subscriptionLock(subscription: CenterSubscription | undefined, now = new Date()): 'canceled' | 'paused' | 'past_due' | undefined {
+  if (!subscription) return undefined;
+  if (subscription.status === 'canceled') return 'canceled';
+  if (subscription.status === 'paused') return 'paused';
+  if (subscription.status === 'past_due' && subscription.pastDueSince) {
+    const lockAt = new Date(`${subscription.pastDueSince}T12:00:00Z`).getTime() + PAST_DUE_GRACE_DAYS * 86_400_000;
+    if (now.getTime() >= lockAt) return 'past_due';
+  }
+  return undefined;
+}
+
+/** A plan as the sign-in page offers it. */
+export interface PlanOffer extends PlanDefinition {
+  checkoutUrl?: string;
+}
+
+/** What the director's Subscription page shows, from GET /api/subscription. */
+export interface SubscriptionView {
+  /** Whether this server can talk to Square subscriptions at all. */
+  available: boolean;
+  subscription?: CenterSubscription;
+  plans: PlanOffer[];
+  enrolled: number;
+  limit?: number;
+  lock?: 'canceled' | 'paused' | 'past_due';
+  /** Square's card form settings for saving a new subscription card, when SQUARE_APPLICATION_ID is set. */
+  cardForm?: PaymentsInfo;
 }
 
 // Fee schedule attached to a classroom, in cents. Weekly tuition drives
@@ -455,6 +577,10 @@ export interface DashboardData {
   fileStorage?: FileStorageInfo;
   /** Present for directors and families once Square card payments are set up. */
   payments?: PaymentsInfo;
+  /** Set while the center's subscription is locked (directors see the dashboard read-only). */
+  lock?: 'canceled' | 'paused' | 'past_due';
+  /** Directors only: the server sells Child Care Compass plans through Square. */
+  plansAvailable?: boolean;
   attendanceLog: AttendanceEntry[];
   inspections: Inspection[];
   complaints: Complaint[];

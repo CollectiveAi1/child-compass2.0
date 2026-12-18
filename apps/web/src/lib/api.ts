@@ -35,3 +35,6 @@ export type StorageKind = 'supabase' | 'memory' | 'browser';
 export const getStorageKind = () => api<{ storage: StorageKind }>('/health').then(health => health.storage);
 
 export const roleLabel: Record<Role, string> = { admin: 'Center Director', teacher: 'Classroom Teacher', parent: 'Parent & Guardian' };
+
+/** The server's words when a center's subscription has paused it, else undefined (the usual error screen). */
+export const lockedMessage = (error: unknown) => error instanceof ApiFailure && error.status === 402 ? error.message : undefined;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { CalendarCheck, CalendarRange, Download, Eye, FileHeart, FileText, GraduationCap, HandCoins, Printer, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
+import { CalendarCheck, CalendarRange, Download, Eye, FileHeart, FileText, GraduationCap, HandCoins, LockKeyhole, Printer, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
 import type { DashboardData } from '@compass/shared';
+import { ADVANCED_REPORTS, hasAdvancedReporting } from '@compass/shared';
 import { Button } from '../../components/ui';
 import { downloadCsv, printReport, type ReportTable } from '../../lib/reports';
 import { cacfpReport, dailyAttendanceReport, enrollmentReport, financialReport, medicalReport, rosterReport, staffReport, weeklyAttendanceReport } from './reportDefs';
@@ -28,7 +29,9 @@ const REPORTS: ReportDef[] = [
   { id: 'cacfp', name: 'CACFP Meal Counts', description: 'Daily meal counts formatted for food-program claims.', icon: UtensilsCrossed, tone: 'teal', build: data => cacfpReport(data) },
 ];
 
-export function ReportsTab({ data }: { data: DashboardData }) {
+export function ReportsTab({ data, onUpgrade }: { data: DashboardData; onUpgrade?: () => void }) {
+  // Financial and CACFP reports come with Professional; centers with no plan keep every report.
+  const advanced = hasAdvancedReporting(data.center);
   const [date, setDate] = useState(todayIso());
   const [preview, setPreview] = useState<ReportTable | null>(null);
 
@@ -41,11 +44,14 @@ export function ReportsTab({ data }: { data: DashboardData }) {
       <span className={`report-icon tone-${tone}`}><Icon/></span>
       <h3>{name}</h3>
       <p>{description}{needsDate ? ` Uses the selected date (${new Date(`${date}T12:00:00`).toLocaleDateString()}).` : ''}</p>
-      <div className="report-actions">
+      {!advanced && ADVANCED_REPORTS.includes(id) ? <div className="report-actions">
+        <span className="pill pill-info"><LockKeyhole size={12}/> Professional</span>
+        {onUpgrade ? <Button className="button-ghost button-compact" onClick={onUpgrade}>See plans</Button> : null}
+      </div> : <div className="report-actions">
         <Button className="button-ghost button-compact" onClick={() => setPreview(build(data, date))}><Eye size={14}/> Preview</Button>
         <Button className="button-soft button-compact" onClick={() => printReport(build(data, date), data.center.name)}><Printer size={14}/> Print</Button>
         <Button className="button-teal button-compact" onClick={() => downloadCsv(id, build(data, date))}><Download size={14}/> CSV</Button>
-      </div>
+      </div>}
     </article>)}</section>
 
     <DocumentVault data={data}/>

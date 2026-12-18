@@ -27,7 +27,18 @@ export interface StorageBackend {
   member(authUserId: string): Promise<Member | undefined>;
   /** Links an auth user to a center's user; false if they are already linked elsewhere. */
   putMember(member: Member): Promise<boolean>;
+  /** The center a Square subscription belongs to. */
+  subscriptionCenter(subscriptionId: string): Promise<string | undefined>;
+  /** Records a subscription's center unless one is recorded already; answers the center it belongs to. */
+  claimSubscription(subscriptionId: string, centerId: string, customerId: string): Promise<string>;
+  /** Remembers that a director at this email is subscribing an existing center. */
+  putCheckout(email: string, centerId: string): Promise<void>;
+  /** The center a director at this email asked to subscribe, if they asked in the last 30 days. */
+  checkoutCenter(email: string): Promise<string | undefined>;
 }
+
+/** Which center each Square subscription pays for, kept beside the centers. */
+export type SubscriptionIndex = Pick<StorageBackend, 'subscriptionCenter' | 'claimSubscription' | 'putCheckout' | 'checkoutCenter'>;
 
 /** The records of every center the API serves. */
 export interface CenterData {
@@ -40,6 +51,7 @@ export interface CenterData {
   createCenter(data: DemoStore): Promise<boolean>;
   member(authUserId: string): Promise<Member | undefined>;
   putMember(member: Member): Promise<boolean>;
+  subscriptions: SubscriptionIndex;
 }
 
 export class CenterNotFound extends Error {
@@ -267,6 +279,30 @@ export function createPersistence(backend: StorageBackend, options: { seedDemo?:
     },
     member: authUserId => backend.member(authUserId),
     putMember: member => backend.putMember(member),
+    subscriptions: {
+      subscriptionCenter: id => backend.subscriptionCenter(id),
+      claimSubscription: (id, centerId, customerId) => backend.claimSubscription(id, centerId, customerId),
+      putCheckout: (email, centerId) => backend.putCheckout(email, centerId),
+      checkoutCenter: email => backend.checkoutCenter(email),
+    },
+  };
+}
+
+/** Subscription index kept in this process's memory (memory mode and tests). */
+export function memorySubscriptionIndex(): SubscriptionIndex {
+  const subscriptions = new Map<string, string>();
+  const checkouts = new Map<string, { centerId: string; at: number }>();
+  return {
+    async subscriptionCenter(id) { return subscriptions.get(id); },
+    async claimSubscription(id, centerId) {
+      if (!subscriptions.has(id)) subscriptions.set(id, centerId);
+      return subscriptions.get(id)!;
+    },
+    async putCheckout(email, centerId) { checkouts.set(email.trim().toLowerCase(), { centerId, at: Date.now() }); },
+    async checkoutCenter(email) {
+      const found = checkouts.get(email.trim().toLowerCase());
+      return found && Date.now() - found.at < 30 * 86_400_000 ? found.centerId : undefined;
+    },
   };
 }
 
@@ -302,6 +338,7 @@ export function createMemoryCenters(): CenterData {
       members.set(member.authUserId, member);
       return true;
     },
+    subscriptions: memorySubscriptionIndex(),
   };
 }
 
@@ -328,6 +365,10 @@ export function supabaseBackend(url: string, publishableKey: string, storageKey:
       `{"p_key":${key},"p_center":${JSON.stringify(centerId)},"p_create":${create},"p_rows":[${rows.map(row => `{"c":${JSON.stringify(row.c)},"i":${JSON.stringify(row.i)},"d":${row.json ?? 'null'}}`).join(',')}]}`),
     member: async authUserId => (await rpc<Member | null>('compass_member_get', JSON.stringify({ p_key: storageKey, p_auth_user: authUserId }))) ?? undefined,
     putMember: async member => (await rpc<{ applied: boolean }>('compass_member_put', JSON.stringify({ p_key: storageKey, p_auth_user: member.authUserId, p_center: member.centerId, p_user: member.userId }))).applied,
+    subscriptionCenter: async id => (await rpc<{ centerId: string | null }>('compass_subscription_get', JSON.stringify({ p_key: storageKey, p_subscription: id }))).centerId ?? undefined,
+    claimSubscription: async (id, centerId, customerId) => (await rpc<{ centerId: string }>('compass_subscription_claim', JSON.stringify({ p_key: storageKey, p_subscription: id, p_center: centerId, p_customer: customerId }))).centerId,
+    putCheckout: async (email, centerId) => { await rpc('compass_checkout_put', JSON.stringify({ p_key: storageKey, p_email: email, p_center: centerId })); },
+    checkoutCenter: async email => (await rpc<{ centerId: string | null }>('compass_checkout_get', JSON.stringify({ p_key: storageKey, p_email: email }))).centerId ?? undefined,
   };
 }
 

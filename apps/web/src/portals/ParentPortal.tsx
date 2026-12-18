@@ -11,17 +11,18 @@ import { useDashboard, useLike, useMarkThreadRead, useMessage } from '../hooks/u
 import { momentPhoto, resolveMedia } from '../assets/momentPhoto';
 import { firstName, todayLabel } from '../lib/format';
 import { useSession } from '../lib/session';
+import { lockedMessage } from '../lib/api';
 
 function FeedIcon({ type }: { type: string }) {
   if (type === 'meal') return <Utensils/>; if (type === 'nap') return <Moon/>; if (type === 'learning') return <BookOpen/>; return <Sparkles/>;
 }
 
 export function ParentPortal() {
-  const { data, isError, refetch } = useDashboard(); const user = useSession(state => state.user)!; const clear = useSession(state => state.clear); const [active, setActive] = useState('home'); const [story, setStory] = useState(false); const [message, setMessage] = useState(''); const [compose, setCompose] = useState(false); const [billingHelp, setBillingHelp] = useState(false); const send = useMessage(); const like = useLike(); const [paying, setPaying] = useState<string>(); const child = data?.children[0];
+  const { data, error, isError, refetch } = useDashboard(); const user = useSession(state => state.user)!; const clear = useSession(state => state.clear); const [active, setActive] = useState('home'); const [story, setStory] = useState(false); const [message, setMessage] = useState(''); const [compose, setCompose] = useState(false); const [billingHelp, setBillingHelp] = useState(false); const send = useMessage(); const like = useLike(); const [paying, setPaying] = useState<string>(); const child = data?.children[0];
   const thread = data && child ? data.messages.filter(item => item.childId === child.id) : undefined;
   // Opening the messages tab clears unread badges for this family's thread.
   useMarkThreadRead(active === 'messages' ? thread : undefined, user.id);
-  if (!data) return isError ? <ErrorScreen onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
+  if (!data) return isError ? <ErrorScreen message={lockedMessage(error)} onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
   if (!child) return <ErrorScreen message="No child is linked to this account yet. Ask your center to connect your family." onRetry={() => void refetch()} onSignOut={clear}/>;
   const childName = `${child.firstName} ${child.lastName}`;
   const classroom = data.classrooms.find(room => room.id === child.classroomId);
