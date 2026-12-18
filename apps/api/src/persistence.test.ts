@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from './app';
 import { signUser } from './auth';
-import { createPersistence, createSupabasePersistence, supabaseBackend, type Member, type StorageBackend } from './persistence';
+import { createPersistence, createSupabasePersistence, memorySubscriptionIndex, supabaseBackend, type Member, type StorageBackend } from './persistence';
 import { createCenterStore, resetDemoStore } from './store';
 import { createThinkificShop } from './thinkific';
 
@@ -43,6 +43,7 @@ function fakeDatabase() {
       members.set(member.authUserId, member);
       return true;
     },
+    ...memorySubscriptionIndex(),
   };
   const demo = () => centers.get('center-1');
   return { backend, centers, members, failures, get rows() { return demo()?.rows ?? new Map<string, StoredRow>(); }, get revision() { return demo()?.revision ?? 0; } };

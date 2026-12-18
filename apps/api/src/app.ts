@@ -2,14 +2,15 @@ import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
 import type { Activity, AttendanceStatus, CenterEvent, Child, Classroom, Complaint, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
-import { weekMondayOf } from '@compass/shared';
-import { allow, authenticate, centerScope, type AuthRequest } from './auth';
+import { subscriptionLock, weekMondayOf } from '@compass/shared';
+import { allow, authenticate, bearerToken, centerScope, roleFromToken, type AuthRequest } from './auth';
 import { store, today } from './store';
 import { createThinkificShop, type ShopService } from './thinkific';
 import { createMemoryCenters, createSupabasePersistence, type CenterData } from './persistence';
 import { createSupabaseIdentity, type Identity } from './identity';
 import { canSee, createFileStorage, fileMeta, fileStorageInfo, registerFileRoutes, storageErrors, type FileStorage } from './files';
 import { createPaymentsFromEnv, describeCard, PaymentError, type PaymentService } from './square';
+import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
 import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
 /** Sends a live update to everyone signed in to one center. */
@@ -154,13 +155,17 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
   const documents = data.documents.filter(document => canSee(user, document)).map(fileMeta);
   const attendanceLog = data.attendanceLog.filter(entry => visibleChildIds.includes(entry.childId));
   const timeEntries = isAdmin ? data.timeEntries : user.role === 'teacher' ? data.timeEntries.filter(entry => entry.userId === user.id) : [];
+  const lock = subscriptionLock(data.center.subscription);
+  // Square account details are the director's; everyone else sees the center profile only.
+  const { subscription: _subscription, ...centerProfile } = data.center;
   return {
-    center: data.center, classrooms, children, activities: [...activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    center: isAdmin ? data.center : centerProfile, classrooms, children, activities: [...activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     messages: [...messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), invoices, curriculum, staff,
     guardians: isAdmin ? data.users.filter(item => item.role === 'parent') : [],
     enrollments, events: data.events, meals, cacfpClaims, documents, attendanceLog,
     ...(user.role === 'parent' ? {} : { fileStorage: fileStorageInfo(files) }),
     ...(payments && user.role !== 'teacher' ? { payments: payments.info } : {}),
+    ...(lock ? { lock } : {}),
     inspections: isAdmin ? data.inspections : [], complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [], correctiveActions: isAdmin ? data.correctiveActions : [],
     drills: isAdmin ? data.drills : [], complianceChecks: isAdmin ? data.complianceChecks : [],
@@ -192,6 +197,8 @@ export interface AppOptions {
   files?: FileStorage;
   /** Square card payments. Defaults to the SQUARE_* environment variables; without them, families can't pay online. */
   payments?: PaymentService;
+  /** Center subscriptions through Square. Defaults to the SQUARE_WEBHOOK_* and SQUARE_PLAN_* variables; without them, centers have no plan. */
+  subscriptions?: SubscriptionService;
 }
 
 const envDemo = () => process.env.COMPASS_DEMO_LOGIN === '1';
@@ -205,13 +212,19 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   const payments = 'payments' in options ? options.payments : (() => {
     try { return createPaymentsFromEnv(); } catch (error) { console.error(error); return undefined; }
   })();
+  const subscriptions = 'subscriptions' in options ? options.subscriptions : (() => {
+    try { return createSubscriptionsFromEnv(); } catch (error) { console.error(error); return undefined; }
+  })();
   // Invoices with a card charge in flight, so a double tap can't charge twice.
   const charging = new Set<string>();
   const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
   const accounts: AccountContext = {
     data, identity,
     demoLogin: options.demoLogin ?? (data.kind === 'memory' || envDemo()),
-    openSignup: options.openSignup ?? process.env.COMPASS_OPEN_SIGNUP !== '0',
+    // Once centers subscribe through Square, new centers come from a paid checkout,
+    // so the free sign-up form is off unless COMPASS_OPEN_SIGNUP=1 turns it back on.
+    openSignup: options.openSignup ?? (process.env.COMPASS_OPEN_SIGNUP === '1' || (process.env.COMPASS_OPEN_SIGNUP !== '0' && !subscriptions)),
+    plans: () => subscriptions ? planOffers(subscriptions).filter(plan => plan.checkoutUrl) : [],
     appUrl: req => (configuredUrl ?? `${req.protocol}://${req.get('host')}`).replace(/\/+$/, ''),
   };
   // Every live update goes only to the center whose records changed.
@@ -220,17 +233,22 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   const app = express();
   app.set('trust proxy', 1);
   app.use(cors({ origin: true, credentials: true }));
+  // Square's webhook is signed over the raw body, so it comes before the JSON parser.
+  registerSquareRoutes(app, accounts, subscriptions, send);
   app.use(express.json({ limit: '6mb' }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass', storage: data.kind }));
   registerAccountRoutes(app, accounts);
   // Everything after this works on the signed-in user's center only.
   app.use('/api', centerScope, data.middleware);
+  // A center whose subscription has lapsed is read-only for its director and closed to everyone else.
+  app.use('/api', lockedCenterGuard(req => { const token = bearerToken(req); return token ? roleFromToken(token) : undefined; }));
+  registerSubscriptionRoutes(app, accounts, subscriptions, (event, payload) => broadcast(event, payload));
 
   app.get('/api/auth/me', authenticate, (req: AuthRequest, res) => res.json({ user: req.user }));
   app.get('/api/dashboard', authenticate, (req: AuthRequest, res) => {
     // Recurring billing: with auto-billing on, the week's tuition invoices
     // materialize lazily on any dashboard load — no scheduler required.
-    if (store().center.autoWeeklyBilling) {
+    if (store().center.autoWeeklyBilling && !subscriptionLock(store().center.subscription)) {
       const { created } = runWeeklyBilling(req.user!.centerId);
       if (created.length) broadcast('invoice:updated', { generated: created.length });
     }
@@ -361,6 +379,8 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     if (!body) return;
     const classroom = store().classrooms.find(room => room.id === body.classroomId && room.centerId === req.user!.centerId);
     if (!classroom) return res.status(404).json({ error: 'not_found', message: 'Classroom not found.' });
+    const overLimit = overChildLimit(1);
+    if (overLimit) return res.status(409).json({ error: 'plan_limit', message: overLimit });
     const child: Child = {
       id: uid('child'), centerId: req.user!.centerId, classroomId: classroom.id, guardianIds: [],
       firstName: body.firstName, lastName: body.lastName, birthday: body.birthday, avatar: 'sky',
@@ -462,6 +482,10 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     if (!body) return;
     const application = store().enrollments.find(item => item.id === req.params.enrollmentId && item.centerId === req.user!.centerId);
     if (!application) return res.status(404).json({ error: 'not_found', message: 'Application not found.' });
+    if (body.status === 'enrolled' && application.status !== 'enrolled') {
+      const overLimit = overChildLimit(application.children.length);
+      if (overLimit) return res.status(409).json({ error: 'plan_limit', message: overLimit });
+    }
     if (body.notes !== undefined) application.notes = body.notes;
     const invites: InviteOutcome[] = [];
     if (body.status && body.status !== application.status) {
