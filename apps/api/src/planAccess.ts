@@ -15,8 +15,22 @@ export function unsubscribedAccess(env: NodeJS.ProcessEnv = process.env): Unsubs
   return env.COMPASS_UNSUBSCRIBED_PLAN?.trim().toLowerCase() === 'essentials' ? 'essentials' : 'full';
 }
 
+/**
+ * Centers that keep everything while they have no subscription, even when
+ * COMPASS_UNSUBSCRIBED_PLAN holds the rest to Essentials: test and demo
+ * centers, by id, comma-separated in COMPASS_FULL_ACCESS_CENTERS. A center
+ * listed here that subscribes follows its plan like any other.
+ */
+export function fullAccessCenters(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set((env.COMPASS_FULL_ACCESS_CENTERS ?? '').split(',').map(id => id.trim()).filter(Boolean));
+}
+
 /** The plan limits for the center in scope. */
-export const currentAccess = (): PlanAccess => planAccess(store().center, unsubscribedAccess());
+export function currentAccess(): PlanAccess {
+  const center = store().center;
+  const unsubscribed = fullAccessCenters().has(center.id) ? 'full' : unsubscribedAccess();
+  return planAccess(center, unsubscribed);
+}
 
 /** 403 unless the center's plan includes the feature. Runs after authenticate. */
 export function requireFeature(feature: PlanFeature) {

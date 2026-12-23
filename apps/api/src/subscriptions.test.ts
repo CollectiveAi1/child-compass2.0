@@ -544,8 +544,31 @@ describe('plan features', () => {
       expect(blocked.status).toBe(409);
       expect(blocked.body.message).toMatch(/without a plan can enroll up to 75/);
       expect((await request(ctx.app).get('/api/reports/enrollment-trends').set(auth(session.token))).status).toBe(403);
+
+      // A test center listed in COMPASS_FULL_ACCESS_CENTERS keeps everything.
+      process.env.COMPASS_FULL_ACCESS_CENTERS = ` other-center , ${centerId}`;
+      expect((await request(ctx.app).post('/api/children').set(auth(session.token)).send(child)).status).toBe(201);
+      expect((await request(ctx.app).get('/api/reports/enrollment-trends').set(auth(session.token))).status).toBe(200);
+      expect((await request(ctx.app).get('/api/dashboard').set(auth(session.token))).body.access).toEqual({ features: ['advanced_reports', 'training', 'priority_support'] });
     } finally {
       delete process.env.COMPASS_UNSUBSCRIBED_PLAN;
+      delete process.env.COMPASS_FULL_ACCESS_CENTERS;
+    }
+  });
+
+  it('holds a listed test center to its plan once it subscribes', async () => {
+    const ctx = setup();
+    const { subscription } = ctx.square.subscribe({ email: 'ada@sunny.test' });
+    const opened = await deliver(ctx, subscriptionEvent(subscription));
+    const session = await signInDirector(ctx, 'ada@sunny.test');
+    process.env.COMPASS_UNSUBSCRIBED_PLAN = 'essentials';
+    process.env.COMPASS_FULL_ACCESS_CENTERS = String(opened.body.centerId);
+    try {
+      expect((await request(ctx.app).get('/api/dashboard').set(auth(session.token))).body.access).toEqual({ plan: 'essentials', childLimit: 75, features: [] });
+      expect((await request(ctx.app).get('/api/reports/enrollment-trends').set(auth(session.token))).status).toBe(403);
+    } finally {
+      delete process.env.COMPASS_UNSUBSCRIBED_PLAN;
+      delete process.env.COMPASS_FULL_ACCESS_CENTERS;
     }
   });
 
