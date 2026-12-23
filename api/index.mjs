@@ -3,7 +3,7 @@
 // apps/api/src/app.ts
 import express2 from "express";
 import cors from "cors";
-import { z as z4 } from "zod";
+import { z as z5 } from "zod";
 
 // packages/shared/src/reports.ts
 var ADVANCED_REPORT_LIST = [
@@ -375,7 +375,7 @@ function pastWeekdays(count) {
 }
 function tinyPdf(title, lines) {
   const escape = (text) => text.replace(/[\\()]/g, (char) => `\\${char}`);
-  const body = [`BT /F1 16 Tf 72 740 Td (${escape(title)}) Tj ET`, "BT /F1 11 Tf 14 TL 72 710 Td", ...lines.map((line) => `(${escape(line)}) Tj T*`), "ET"].join("\n");
+  const body = [`BT /F1 16 Tf 72 740 Td (${escape(title)}) Tj ET`, "BT /F1 11 Tf 14 TL 72 710 Td", ...lines.map((line2) => `(${escape(line2)}) Tj T*`), "ET"].join("\n");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -1819,10 +1819,114 @@ function describeCard(result) {
   return result.last4 ? `${brand} \u2022\u2022\u2022\u2022 ${result.last4} (Square)` : `${brand} (Square)`;
 }
 
+// apps/api/src/alerts.ts
+import { createTransport } from "nodemailer";
+import { z as z3 } from "zod";
+function smtpSender(settings) {
+  const transport = createTransport({
+    host: settings.host,
+    port: settings.port,
+    secure: settings.port === 465,
+    ...settings.user ? { auth: { user: settings.user, pass: settings.pass ?? "" } } : {},
+    // The webhook runs in a 10-second function: give up fast rather than hold it.
+    connectionTimeout: 4e3,
+    greetingTimeout: 4e3,
+    socketTimeout: 5e3
+  });
+  return async (message) => {
+    await transport.sendMail(message);
+  };
+}
+var emailList = (value) => (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+var isEmail = (value) => z3.string().email().safeParse(value).success;
+var bareAddress = (value) => value.match(/<([^<>]+)>\s*$/)?.[1]?.trim() ?? value;
+function createAlertsFromEnv(env = process.env, makeSender = smtpSender) {
+  const recipients = emailList(env.COMPASS_ALERT_EMAILS);
+  if (!recipients.length) return void 0;
+  const host = env.COMPASS_SMTP_HOST?.trim();
+  const from = env.COMPASS_SMTP_FROM?.trim();
+  const port = Number(env.COMPASS_SMTP_PORT?.trim() || 465);
+  const problems = [
+    ...recipients.filter((item) => !isEmail(item)).map((item) => `COMPASS_ALERT_EMAILS has "${item}", which is not an email address`),
+    ...host ? [] : ["COMPASS_SMTP_HOST is not set"],
+    ...from && isEmail(bareAddress(from)) ? [] : ["COMPASS_SMTP_FROM needs a sender address, e.g. Child Care Compass <alerts@example.com>"],
+    ...Number.isInteger(port) && port > 0 && port < 65536 ? [] : ["COMPASS_SMTP_PORT is not a port number"]
+  ];
+  if (problems.length) {
+    console.error(`Admin alerts are off: ${problems.join("; ")}.`);
+    return void 0;
+  }
+  const send = makeSender({ host, port, from, user: env.COMPASS_SMTP_USER?.trim() || void 0, pass: env.COMPASS_SMTP_PASS || void 0 });
+  return { recipients, send: (message) => send({ ...message, from, to: recipients }) };
+}
+async function sendAlert(alerts, message, timeoutMs = 4e3) {
+  if (!alerts) return false;
+  let timer;
+  try {
+    await Promise.race([
+      alerts.send(message),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
+      })
+    ]);
+    return true;
+  } catch (error) {
+    console.error(`Admin alert "${message.subject}" was not sent:`, error instanceof Error ? error.message : error);
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+var line = (value) => value.replace(/[\r\n\t]+/g, " ").trim();
+function alertTime(at, timeZone = "America/New_York") {
+  try {
+    return at.toLocaleString("en-US", { timeZone, year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  } catch {
+    return at.toISOString();
+  }
+}
+function newCenterAlert(details) {
+  const plan = PLANS[details.plan];
+  const center = line(details.centerName);
+  const price = `$${(plan.monthlyPrice / 100).toFixed(0)}/month`;
+  const login = details.existingCenter ? "The director already signs in to this center." : details.login.sent ? "The director has been emailed a link to set a password and sign in." : `The director's login email has not gone out yet. ${details.login.issue ? line(details.login.issue) : "Square will send the payment notice again and the app will retry."}`;
+  return {
+    subject: line(`${details.existingCenter ? "Center subscribed" : "New center"}: ${center} (${plan.name})`),
+    text: [
+      details.existingCenter ? `${center} has subscribed to Child Care Compass.` : `A new center has signed up for Child Care Compass.`,
+      "",
+      `Center: ${center}`,
+      `Plan: ${plan.name} (${price})`,
+      `Director: ${line(details.directorName)}`,
+      `Director email: ${line(details.directorEmail)}`,
+      `Signed up: ${alertTime(details.at, details.timeZone)}`,
+      "",
+      login,
+      "",
+      `Child Care Compass: ${details.appUrl}`
+    ].join("\n")
+  };
+}
+function unopenedPaymentAlert(details) {
+  return {
+    subject: "Action needed: Square payment received, no center opened",
+    text: [
+      "Square took a Child Care Compass subscription payment, but the app could not open a center for it.",
+      "",
+      `Why: ${line(details.reason)}`,
+      `Square subscription: ${line(details.squareSubscriptionId)}`,
+      ...details.squareCustomerId ? [`Square customer: ${line(details.squareCustomerId)}`] : [],
+      `When: ${alertTime(details.at, details.timeZone)}`,
+      "",
+      "Add the customer's email address in Square. The center opens the next time Square sends news about this subscription, or sooner when subscriptions are re-checked."
+    ].join("\n")
+  };
+}
+
 // apps/api/src/subscriptionRoutes.ts
 import express from "express";
 import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { z as z3 } from "zod";
+import { z as z4 } from "zod";
 
 // apps/api/src/squareSubscriptions.ts
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -2084,7 +2188,7 @@ async function welcomeDirector(accounts, appUrl, email) {
     throw error;
   }
 }
-async function syncSubscription(service, accounts, appUrl, subscriptionId, send = () => void 0) {
+async function syncSubscription(service, accounts, appUrl, subscriptionId, send = () => void 0, options = {}) {
   const state = await readSquareState(service.client, subscriptionId);
   if (!state) return { result: "not_found" };
   const first = reconcileSubscription(service.config, state.square, state.invoice, state.card, void 0);
@@ -2110,31 +2214,72 @@ async function syncSubscription(service, accounts, appUrl, subscriptionId, send 
   if (!first.paid || first.subscription.status === "canceled") return { result: "waiting_for_payment" };
   const customer = state.square.customer_id ? await service.client.getCustomer(state.square.customer_id) : void 0;
   const email = customer?.email_address?.trim();
-  if (!customer || !email || !z3.string().email().safeParse(email).success) {
+  if (!customer || !email || !z4.string().email().safeParse(email).success) {
     console.error("Square subscription has no customer email; no center opened", subscriptionId);
+    if (options.alertUnopened) {
+      await sendAlert(accounts.alerts, unopenedPaymentAlert({
+        squareSubscriptionId: subscriptionId,
+        squareCustomerId: state.square.customer_id,
+        at: /* @__PURE__ */ new Date(),
+        timeZone: accounts.alertTimeZone,
+        reason: !customer ? "Square has no customer on this subscription." : email ? `The customer's email address in Square (${email}) is not a valid address.` : "The customer in Square has no email address, so there is no one to make the director."
+      }));
+    }
     return { result: "no_email" };
   }
   const requested = known ? void 0 : await data.subscriptions.checkoutCenter(email);
   const centerId = await data.subscriptions.claimSubscription(subscriptionId, known ?? requested ?? uid("center"), customer.id);
   const joined = await data.withCenter(centerId, () => {
     applyState(service, state);
-    return true;
+    const director = store().users.find((user) => user.role === "admin" && user.email.toLowerCase() === email.toLowerCase());
+    return { centerName: store().center.name, directorName: director?.name ?? directorNameFor(customer) };
   }).catch((error) => {
-    if (error instanceof CenterNotFound) return false;
+    if (error instanceof CenterNotFound) return void 0;
     throw error;
   });
   if (joined) {
     send("data:updated", { type: "center", id: centerId }, centerId);
+    await sendAlert(accounts.alerts, newCenterAlert({
+      ...joined,
+      plan: first.subscription.plan,
+      directorEmail: email,
+      at: /* @__PURE__ */ new Date(),
+      timeZone: accounts.alertTimeZone,
+      existingCenter: true,
+      login: { sent: true },
+      appUrl
+    }));
     return { result: "linked", centerId };
   }
   const name = directorNameFor(customer);
   const admin = { id: uid("user"), centerId, name, email, role: "admin", avatar: initials(name), classroomIds: [], childIds: [], title: "Director", hiredOn: today(), credentials: [] };
   const opening = { ...first.subscription, openedBySquare: true };
-  const created = await data.createCenter(createCenterStore({ id: centerId, name: centerNameFor(customer), address: "", phone: "", license: "", capacity: 0, autoWeeklyBilling: false, subscription: opening }, admin));
-  await data.withCenter(centerId, async () => {
-    if (!created) applyState(service, state);
-    await welcomeDirector(accounts, appUrl, email);
-  });
+  const centerName = centerNameFor(customer);
+  const created = await data.createCenter(createCenterStore({ id: centerId, name: centerName, address: "", phone: "", license: "", capacity: 0, autoWeeklyBilling: false, subscription: opening }, admin));
+  let after;
+  try {
+    await data.withCenter(centerId, async () => {
+      if (!created) applyState(service, state);
+      try {
+        await welcomeDirector(accounts, appUrl, email);
+      } finally {
+        after = store().center.subscription;
+      }
+    });
+  } finally {
+    if (created) {
+      await sendAlert(accounts.alerts, newCenterAlert({
+        centerName,
+        plan: after?.plan ?? opening.plan,
+        directorName: name,
+        directorEmail: email,
+        at: /* @__PURE__ */ new Date(),
+        timeZone: accounts.alertTimeZone,
+        login: after?.welcomeSentAt ? { sent: true } : { sent: false, ...after?.setupIssue ? { issue: after.setupIssue } : {} },
+        appUrl
+      }));
+    }
+  }
   return { result: "opened", centerId };
 }
 function subscriptionIdOf(event) {
@@ -2163,7 +2308,8 @@ function registerSquareRoutes(app2, accounts, service, send) {
     }
     const subscriptionId = subscriptionIdOf(event);
     if (!subscriptionId) return res.json({ ok: true, result: "ignored" });
-    const outcome = await syncSubscription(service, accounts, accounts.appUrl(req), subscriptionId, send);
+    const type = event.type;
+    const outcome = await syncSubscription(service, accounts, accounts.appUrl(req), subscriptionId, send, { alertUnopened: type === "invoice.payment_made" });
     return res.json({ ok: true, ...outcome });
   }));
   app2.post("/api/square/sync", asyncRoute(async (req, res) => {
@@ -2178,8 +2324,8 @@ function registerSquareRoutes(app2, accounts, service, send) {
     return res.json({ checked: all.length, results });
   }));
 }
-var planSchema = z3.object({ plan: z3.enum(["essentials", "professional"]) });
-var cardSchema = z3.object({ sourceId: z3.string().min(1).max(512), idempotencyKey: z3.string().min(8).max(45), verificationToken: z3.string().max(2048).optional() });
+var planSchema = z4.object({ plan: z4.enum(["essentials", "professional"]) });
+var cardSchema = z4.object({ sourceId: z4.string().min(1).max(512), idempotencyKey: z4.string().min(8).max(45), verificationToken: z4.string().max(2048).optional() });
 function subscriptionErrors(error, res) {
   if (error instanceof SubscriptionError) return res.status(error.status).json({ error: "subscription_failed", code: error.code, message: error.message });
   throw error;
@@ -2332,80 +2478,80 @@ function overChildLimit(adding) {
 }
 
 // apps/api/src/app.ts
-var attendanceSchema = z4.object({ status: z4.enum(["expected", "present", "went_home"]), signature: z4.string().optional() });
-var activitySchema = z4.object({ childIds: z4.array(z4.string()).min(1), type: z4.enum(["moment", "meal", "nap", "learning", "note", "incident"]), title: z4.string().min(1).max(80), body: z4.string().min(1).max(600), value: z4.string().max(80).optional(), mediaUrl: z4.string().optional() });
-var messageSchema = z4.object({ childId: z4.string(), body: z4.string().min(1).max(1e3) });
-var immunizationSchema = z4.object({ name: z4.string().min(1).max(60), date: z4.string(), status: z4.enum(["complete", "due", "overdue"]) });
-var medicalSchema = z4.object({
-  physician: z4.string().max(80),
-  physicianPhone: z4.string().max(30),
-  conditions: z4.string().max(400),
-  medications: z4.string().max(400),
-  lastPhysical: z4.string().max(20),
-  immunizations: z4.array(immunizationSchema).max(30),
-  emergencyContacts: z4.array(z4.object({ name: z4.string().min(1).max(80), relation: z4.string().max(40), phone: z4.string().max(30) })).max(10)
+var attendanceSchema = z5.object({ status: z5.enum(["expected", "present", "went_home"]), signature: z5.string().optional() });
+var activitySchema = z5.object({ childIds: z5.array(z5.string()).min(1), type: z5.enum(["moment", "meal", "nap", "learning", "note", "incident"]), title: z5.string().min(1).max(80), body: z5.string().min(1).max(600), value: z5.string().max(80).optional(), mediaUrl: z5.string().optional() });
+var messageSchema = z5.object({ childId: z5.string(), body: z5.string().min(1).max(1e3) });
+var immunizationSchema = z5.object({ name: z5.string().min(1).max(60), date: z5.string(), status: z5.enum(["complete", "due", "overdue"]) });
+var medicalSchema = z5.object({
+  physician: z5.string().max(80),
+  physicianPhone: z5.string().max(30),
+  conditions: z5.string().max(400),
+  medications: z5.string().max(400),
+  lastPhysical: z5.string().max(20),
+  immunizations: z5.array(immunizationSchema).max(30),
+  emergencyContacts: z5.array(z5.object({ name: z5.string().min(1).max(80), relation: z5.string().max(40), phone: z5.string().max(30) })).max(10)
 });
-var childCreateSchema = z4.object({
-  firstName: z4.string().min(1).max(40),
-  lastName: z4.string().min(1).max(40),
-  birthday: z4.string().min(4).max(20),
-  classroomId: z4.string(),
-  guardianName: z4.string().max(80).optional(),
-  guardianPhone: z4.string().max(30).optional(),
-  allergies: z4.array(z4.string().max(40)).max(12).optional(),
+var childCreateSchema = z5.object({
+  firstName: z5.string().min(1).max(40),
+  lastName: z5.string().min(1).max(40),
+  birthday: z5.string().min(4).max(20),
+  classroomId: z5.string(),
+  guardianName: z5.string().max(80).optional(),
+  guardianPhone: z5.string().max(30).optional(),
+  allergies: z5.array(z5.string().max(40)).max(12).optional(),
   // With an email, the guardian gets a parent account and an invite to sign in.
-  guardianEmail: z4.string().trim().email().max(120).optional().or(z4.literal("").transform(() => void 0)),
-  notes: z4.string().max(400).optional(),
-  authorizedPickup: z4.array(z4.string().max(80)).max(8).optional()
+  guardianEmail: z5.string().trim().email().max(120).optional().or(z5.literal("").transform(() => void 0)),
+  notes: z5.string().max(400).optional(),
+  authorizedPickup: z5.array(z5.string().max(80)).max(8).optional()
 });
-var guardianInviteSchema = z4.object({ name: z4.string().trim().min(1).max(80), email: z4.string().trim().email().max(120) });
-var subsidySchema = z4.object({ program: z4.string().min(1).max(60), caseNumber: z4.string().max(40), weeklyRate: z4.number().int().min(0).max(1e7), weeklyCopay: z4.number().int().min(0).max(1e7) });
-var childUpdateSchema = z4.object({
-  firstName: z4.string().min(1).max(40).optional(),
-  lastName: z4.string().min(1).max(40).optional(),
-  classroomId: z4.string().optional(),
-  guardianName: z4.string().max(80).optional(),
-  guardianPhone: z4.string().max(30).optional(),
-  allergies: z4.array(z4.string().max(40)).max(12).optional(),
-  notes: z4.string().max(400).optional(),
-  authorizedPickup: z4.array(z4.string().max(80)).max(8).optional(),
+var guardianInviteSchema = z5.object({ name: z5.string().trim().min(1).max(80), email: z5.string().trim().email().max(120) });
+var subsidySchema = z5.object({ program: z5.string().min(1).max(60), caseNumber: z5.string().max(40), weeklyRate: z5.number().int().min(0).max(1e7), weeklyCopay: z5.number().int().min(0).max(1e7) });
+var childUpdateSchema = z5.object({
+  firstName: z5.string().min(1).max(40).optional(),
+  lastName: z5.string().min(1).max(40).optional(),
+  classroomId: z5.string().optional(),
+  guardianName: z5.string().max(80).optional(),
+  guardianPhone: z5.string().max(30).optional(),
+  allergies: z5.array(z5.string().max(40)).max(12).optional(),
+  notes: z5.string().max(400).optional(),
+  authorizedPickup: z5.array(z5.string().max(80)).max(8).optional(),
   medical: medicalSchema.optional(),
   // null clears the subsidy and returns the child to the classroom rate.
   subsidy: subsidySchema.nullable().optional()
 });
-var enrollmentChildSchema = z4.object({ name: z4.string().min(1).max(80), birthday: z4.string().min(4).max(20), classroomId: z4.string() });
-var enrollmentGuardianSchema = z4.object({ name: z4.string().min(1).max(80), relationship: z4.string().min(1).max(40), phone: z4.string().max(30), email: z4.string().max(120).optional(), workAddress: z4.string().max(160).optional() });
-var enrollmentCreateSchema = z4.object({
-  homeAddress: z4.string().max(160),
-  guardians: z4.array(enrollmentGuardianSchema).min(1).max(4),
-  children: z4.array(enrollmentChildSchema).min(1).max(8),
-  requestedStart: z4.string().max(20),
-  notes: z4.string().max(400).optional()
+var enrollmentChildSchema = z5.object({ name: z5.string().min(1).max(80), birthday: z5.string().min(4).max(20), classroomId: z5.string() });
+var enrollmentGuardianSchema = z5.object({ name: z5.string().min(1).max(80), relationship: z5.string().min(1).max(40), phone: z5.string().max(30), email: z5.string().max(120).optional(), workAddress: z5.string().max(160).optional() });
+var enrollmentCreateSchema = z5.object({
+  homeAddress: z5.string().max(160),
+  guardians: z5.array(enrollmentGuardianSchema).min(1).max(4),
+  children: z5.array(enrollmentChildSchema).min(1).max(8),
+  requestedStart: z5.string().max(20),
+  notes: z5.string().max(400).optional()
 });
-var enrollmentUpdateSchema = z4.object({ status: z4.enum(["inquiry", "toured", "waitlist", "approved", "enrolled", "declined"]).optional(), notes: z4.string().max(400).optional() });
-var credentialSchema = z4.object({ name: z4.string().min(1).max(80), issued: z4.string().max(20), expires: z4.string().max(20) });
-var staffCreateSchema = z4.object({ name: z4.string().min(1).max(80), email: z4.string().email(), title: z4.string().max(60).optional(), phone: z4.string().max(30).optional(), classroomIds: z4.array(z4.string()).max(6).optional(), credentials: z4.array(credentialSchema).max(12).optional() });
-var staffUpdateSchema = z4.object({ title: z4.string().max(60).optional(), phone: z4.string().max(30).optional(), classroomIds: z4.array(z4.string()).max(6).optional(), credentials: z4.array(credentialSchema).max(12).optional() });
-var mealSchema = z4.object({ date: z4.string().min(8).max(10), meal: z4.enum(["breakfast", "lunch", "snack"]), childCount: z4.number().int().min(0).max(500), adultCount: z4.number().int().min(0).max(100) });
-var eventSchema = z4.object({ title: z4.string().min(1).max(120), date: z4.string().min(8).max(10), time: z4.string().max(40).optional(), detail: z4.string().max(300).optional(), attendees: z4.number().int().min(0).max(1e3).optional() });
-var centerSchema = z4.object({ name: z4.string().min(1).max(100).optional(), address: z4.string().max(160).optional(), phone: z4.string().max(30).optional(), license: z4.string().max(40).optional(), capacity: z4.number().int().min(1).max(500).optional(), autoWeeklyBilling: z4.boolean().optional() });
-var ratesSchema = z4.object({ registrationFee: z4.number().int().min(0).max(1e7), weeklyTuition: z4.number().int().min(0).max(1e7), lateFee: z4.number().int().min(0).max(1e7), miscFee: z4.number().int().min(0).max(1e7) });
-var classroomCreateSchema = z4.object({ name: z4.string().min(1).max(60), ageRange: z4.string().min(1).max(40), color: z4.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z4.number().int().min(1).max(100), ratioLimit: z4.number().int().min(1).max(30), rates: ratesSchema });
-var classroomUpdateSchema = z4.object({ name: z4.string().min(1).max(60).optional(), ageRange: z4.string().min(1).max(40).optional(), color: z4.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z4.number().int().min(1).max(100).optional(), ratioLimit: z4.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
-var paySchema = z4.object({ sourceId: z4.string().min(1).max(512), idempotencyKey: z4.string().min(8).max(45), verificationToken: z4.string().max(2048).optional() });
-var invoiceCreateSchema = z4.object({ childId: z4.string(), amount: z4.number().int().min(1).max(1e7), dueDate: z4.string().min(8).max(10), description: z4.string().min(1).max(120) });
-var timeEntrySchema = z4.object({ userId: z4.string(), clockIn: z4.string().datetime({ offset: true }), clockOut: z4.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
-var recordPaymentSchema = z4.object({ method: z4.string().min(1).max(60), reference: z4.string().max(60).optional(), amount: z4.number().int().min(1).max(1e7).optional() });
-var inspectionCreateSchema = z4.object({ date: z4.string().min(8).max(10), type: z4.enum(["annual", "renewal", "monitoring", "follow_up", "complaint"]), inspector: z4.string().min(1).max(80), status: z4.enum(["scheduled", "passed", "findings", "failed"]), findings: z4.number().int().min(0).max(200), notes: z4.string().max(500) });
+var enrollmentUpdateSchema = z5.object({ status: z5.enum(["inquiry", "toured", "waitlist", "approved", "enrolled", "declined"]).optional(), notes: z5.string().max(400).optional() });
+var credentialSchema = z5.object({ name: z5.string().min(1).max(80), issued: z5.string().max(20), expires: z5.string().max(20) });
+var staffCreateSchema = z5.object({ name: z5.string().min(1).max(80), email: z5.string().email(), title: z5.string().max(60).optional(), phone: z5.string().max(30).optional(), classroomIds: z5.array(z5.string()).max(6).optional(), credentials: z5.array(credentialSchema).max(12).optional() });
+var staffUpdateSchema = z5.object({ title: z5.string().max(60).optional(), phone: z5.string().max(30).optional(), classroomIds: z5.array(z5.string()).max(6).optional(), credentials: z5.array(credentialSchema).max(12).optional() });
+var mealSchema = z5.object({ date: z5.string().min(8).max(10), meal: z5.enum(["breakfast", "lunch", "snack"]), childCount: z5.number().int().min(0).max(500), adultCount: z5.number().int().min(0).max(100) });
+var eventSchema = z5.object({ title: z5.string().min(1).max(120), date: z5.string().min(8).max(10), time: z5.string().max(40).optional(), detail: z5.string().max(300).optional(), attendees: z5.number().int().min(0).max(1e3).optional() });
+var centerSchema = z5.object({ name: z5.string().min(1).max(100).optional(), address: z5.string().max(160).optional(), phone: z5.string().max(30).optional(), license: z5.string().max(40).optional(), capacity: z5.number().int().min(1).max(500).optional(), autoWeeklyBilling: z5.boolean().optional() });
+var ratesSchema = z5.object({ registrationFee: z5.number().int().min(0).max(1e7), weeklyTuition: z5.number().int().min(0).max(1e7), lateFee: z5.number().int().min(0).max(1e7), miscFee: z5.number().int().min(0).max(1e7) });
+var classroomCreateSchema = z5.object({ name: z5.string().min(1).max(60), ageRange: z5.string().min(1).max(40), color: z5.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z5.number().int().min(1).max(100), ratioLimit: z5.number().int().min(1).max(30), rates: ratesSchema });
+var classroomUpdateSchema = z5.object({ name: z5.string().min(1).max(60).optional(), ageRange: z5.string().min(1).max(40).optional(), color: z5.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z5.number().int().min(1).max(100).optional(), ratioLimit: z5.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
+var paySchema = z5.object({ sourceId: z5.string().min(1).max(512), idempotencyKey: z5.string().min(8).max(45), verificationToken: z5.string().max(2048).optional() });
+var invoiceCreateSchema = z5.object({ childId: z5.string(), amount: z5.number().int().min(1).max(1e7), dueDate: z5.string().min(8).max(10), description: z5.string().min(1).max(120) });
+var timeEntrySchema = z5.object({ userId: z5.string(), clockIn: z5.string().datetime({ offset: true }), clockOut: z5.string().datetime({ offset: true }) }).refine((body) => new Date(body.clockOut).getTime() > new Date(body.clockIn).getTime(), { message: "Clock-out must be after clock-in." });
+var recordPaymentSchema = z5.object({ method: z5.string().min(1).max(60), reference: z5.string().max(60).optional(), amount: z5.number().int().min(1).max(1e7).optional() });
+var inspectionCreateSchema = z5.object({ date: z5.string().min(8).max(10), type: z5.enum(["annual", "renewal", "monitoring", "follow_up", "complaint"]), inspector: z5.string().min(1).max(80), status: z5.enum(["scheduled", "passed", "findings", "failed"]), findings: z5.number().int().min(0).max(200), notes: z5.string().max(500) });
 var inspectionUpdateSchema = inspectionCreateSchema.partial();
-var complaintCreateSchema = z4.object({ receivedOn: z4.string().min(8).max(10), source: z4.enum(["parent", "staff", "anonymous", "state"]), summary: z4.string().min(1).max(500) });
-var complaintUpdateSchema = z4.object({ status: z4.enum(["open", "investigating", "resolved", "unfounded"]).optional(), resolution: z4.string().max(500).optional() });
-var violationCreateSchema = z4.object({ code: z4.string().min(1).max(40), description: z4.string().min(1).max(400), severity: z4.enum(["low", "moderate", "serious"]), citedOn: z4.string().min(8).max(10), inspectionId: z4.string().optional() });
-var violationUpdateSchema = z4.object({ status: z4.enum(["open", "corrected", "verified"]) });
-var actionCreateSchema = z4.object({ violationId: z4.string().optional(), description: z4.string().min(1).max(400), assignedTo: z4.string().min(1).max(80), dueDate: z4.string().min(8).max(10) });
-var actionUpdateSchema = z4.object({ status: z4.enum(["open", "in_progress", "completed", "verified"]) });
-var drillCreateSchema = z4.object({ type: z4.enum(["fire", "tornado", "lockdown", "evacuation"]), date: z4.string().min(8).max(10), timeOfDay: z4.string().min(1).max(20), durationMinutes: z4.number().int().min(1).max(240), participants: z4.number().int().min(0).max(500), notes: z4.string().max(300).optional() });
-var complianceCheckUpdateSchema = z4.object({ status: z4.enum(["compliant", "action_needed", "pending"]) });
+var complaintCreateSchema = z5.object({ receivedOn: z5.string().min(8).max(10), source: z5.enum(["parent", "staff", "anonymous", "state"]), summary: z5.string().min(1).max(500) });
+var complaintUpdateSchema = z5.object({ status: z5.enum(["open", "investigating", "resolved", "unfounded"]).optional(), resolution: z5.string().max(500).optional() });
+var violationCreateSchema = z5.object({ code: z5.string().min(1).max(40), description: z5.string().min(1).max(400), severity: z5.enum(["low", "moderate", "serious"]), citedOn: z5.string().min(8).max(10), inspectionId: z5.string().optional() });
+var violationUpdateSchema = z5.object({ status: z5.enum(["open", "corrected", "verified"]) });
+var actionCreateSchema = z5.object({ violationId: z5.string().optional(), description: z5.string().min(1).max(400), assignedTo: z5.string().min(1).max(80), dueDate: z5.string().min(8).max(10) });
+var actionUpdateSchema = z5.object({ status: z5.enum(["open", "in_progress", "completed", "verified"]) });
+var drillCreateSchema = z5.object({ type: z5.enum(["fire", "tornado", "lockdown", "evacuation"]), date: z5.string().min(8).max(10), timeOfDay: z5.string().min(1).max(20), durationMinutes: z5.number().int().min(1).max(240), participants: z5.number().int().min(0).max(500), notes: z5.string().max(300).optional() });
+var complianceCheckUpdateSchema = z5.object({ status: z5.enum(["compliant", "action_needed", "pending"]) });
 function inCareOf(user, child) {
   if (user.role === "admin") return true;
   if (user.role === "teacher") return user.classroomIds.includes(child.classroomId);
@@ -2556,7 +2702,9 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
     // so the free sign-up form is off unless COMPASS_OPEN_SIGNUP=1 turns it back on.
     openSignup: options.openSignup ?? (process.env.COMPASS_OPEN_SIGNUP === "1" || process.env.COMPASS_OPEN_SIGNUP !== "0" && !subscriptions),
     plans: () => subscriptions ? planOffers(subscriptions).filter((plan) => plan.checkoutUrl) : [],
-    appUrl: (req) => (configuredUrl ?? `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "")
+    appUrl: (req) => (configuredUrl ?? `${req.protocol}://${req.get("host")}`).replace(/\/+$/, ""),
+    alerts: "alerts" in options ? options.alerts : createAlertsFromEnv(),
+    alertTimeZone: process.env.COMPASS_ALERT_TIME_ZONE?.trim() || "America/New_York"
   };
   const broadcast = (event, payload) => send(event, payload, store().center.id);
   const app2 = express2();
@@ -2861,7 +3009,7 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
             store().invoices.push({ id: uid("invoice"), centerId: req.user.centerId, guardianId: "", childId: child.id, amount: room.rates.registrationFee, dueDate: due.toISOString().slice(0, 10), status: "due", description: `Registration fee \u2014 ${room.name}` });
           }
           for (const guardian of application.guardians) {
-            if (!guardian.email || !z4.string().email().safeParse(guardian.email.trim()).success) continue;
+            if (!guardian.email || !z5.string().email().safeParse(guardian.email.trim()).success) continue;
             const { user, created } = linkGuardian(child, { name: guardian.name, email: guardian.email });
             if (created) invites.push(await tryInvite(accounts, req, user));
           }
