@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, BarChart3, BookOpen, CalendarCheck, ClipboardList, Contact, CreditCard, DollarSign, FolderOpen, LayoutDashboard, MessageCircle, Settings, ShieldCheck, ShoppingBag, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
+import { AlertTriangle, BarChart3, BookOpen, CalendarCheck, ClipboardList, Contact, CreditCard, DollarSign, FolderOpen, GraduationCap, LayoutDashboard, MessageCircle, Settings, ShieldCheck, ShoppingBag, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
 import { formatMoney, primaryGuardian } from '@compass/shared';
 import { AppShell, type ShellNotification } from '../components/AppShell';
 import { FileCabinet } from '../components/FileCabinet';
@@ -21,6 +21,8 @@ import { LicensingTab } from './admin/Licensing';
 import { ReportsTab } from './admin/Reports';
 import { SettingsTab } from './admin/SettingsTab';
 import { SubscriptionTab } from './admin/SubscriptionTab';
+import { TrainingTab } from './admin/TrainingTab';
+import { includes } from './admin/planAccess';
 import { daysUntil } from './admin/common';
 
 const navigation = [
@@ -37,6 +39,7 @@ const navigation = [
   { id: 'cacfp', label: 'CACFP', icon: <UtensilsCrossed size={19}/>, tag: 'Food Program' },
   { id: 'licensing', label: 'Licensing Compliance', icon: <ShieldCheck size={19}/> },
   { id: 'reports', label: 'Reports', icon: <BarChart3 size={19}/> },
+  { id: 'training', label: 'Training', icon: <GraduationCap size={19}/> },
   { id: 'shop', label: 'Shop', icon: <ShoppingBag size={19}/>, tag: 'Thinkific' },
   { id: 'subscription', label: 'Subscription', icon: <CreditCard size={19}/> },
   { id: 'settings', label: 'Settings', icon: <Settings size={19}/> },
@@ -82,7 +85,9 @@ export function AdminPortal() {
   // The Subscription tab appears once the center has a plan or the server sells them.
   const nav = navigation
     .filter(item => item.id !== 'subscription' || subscription || data.plansAvailable)
-    .map(item => item.id === 'communications' && messageBadge ? { ...item, badge: messageBadge } : item);
+    .map(item => item.id === 'communications' && messageBadge ? { ...item, badge: messageBadge }
+      : item.id === 'training' && !includes(data, 'training') ? { ...item, tag: 'Pro' } : item);
+  const openPlans = () => { setActive('subscription'); setIntent(null); };
   const billingNotice = data.lock
     ? data.lock === 'past_due' ? 'Your Child Care Compass payment is overdue, so your center is read-only for everyone. Pay it to turn changes back on.'
       : data.lock === 'paused' ? 'Your Child Care Compass subscription is paused, so your center is read-only for everyone.'
@@ -92,7 +97,7 @@ export function AdminPortal() {
     : undefined;
   const consumeIntent = () => setIntent(null);
 
-  return <AppShell navigation={nav} active={active} onNavigate={id => { setActive(id); setIntent(null); }} centerName={data.center.name} centerDetail={`${data.center.address} · ${data.center.phone} · License ${data.center.license}`} notifications={notifications}>
+  return <AppShell navigation={nav} active={active} onNavigate={id => { setActive(id); setIntent(null); }} centerName={data.center.name} centerDetail={`${data.center.address} · ${data.center.phone} · License ${data.center.license}`} notifications={notifications} support={data.support}>
     <main className="portal-page admin-page">
       {billingNotice && active !== 'subscription' ? <div className={`billing-banner ${data.lock ? 'locked' : ''}`} role="alert"><AlertTriangle size={17}/><span>{billingNotice}</span><button type="button" className="text-link" onClick={() => { setActive('subscription'); setIntent(null); }}>Open Subscription</button></div> : null}
       {active === 'dashboard' ? <DashboardTab data={data} onAction={handleAction}/> : null}
@@ -106,8 +111,9 @@ export function AdminPortal() {
       {active === 'files' ? <FileCabinet data={data} title="Files" subtitle="Share forms, policies, newsletters and records with staff, one classroom, one family or everyone at the center."/> : null}
       {active === 'billing' ? <BillingTab data={data} openRecord={intent === 'record-payment'} onRecordHandled={consumeIntent}/> : null}
       {active === 'cacfp' ? <CacfpTab data={data}/> : null}
-      {active === 'licensing' ? <LicensingTab data={data}/> : null}
-      {active === 'reports' ? <ReportsTab data={data} onUpgrade={() => { setActive('subscription'); setIntent(null); }}/> : null}
+      {active === 'licensing' ? <LicensingTab data={data} onUpgrade={openPlans}/> : null}
+      {active === 'reports' ? <ReportsTab data={data} onUpgrade={openPlans}/> : null}
+      {active === 'training' ? <TrainingTab data={data} onUpgrade={openPlans}/> : null}
       {active === 'shop' ? <ShopTab centerName={data.center.name} isAdmin/> : null}
       {active === 'subscription' ? <SubscriptionTab/> : null}
       {active === 'settings' ? <SettingsTab data={data}/> : null}

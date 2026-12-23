@@ -2,13 +2,9 @@
 // the browser print dialog (which doubles as "Save as PDF") without any
 // third-party document libraries.
 
-export interface ReportTable {
-  title: string;
-  subtitle?: string;
-  columns: string[];
-  rows: (string | number)[][];
-  footer?: string;
-}
+import type { ReportTable } from '@compass/shared';
+
+export type { ReportTable };
 
 function csvCell(value: string | number): string {
   const text = String(value);

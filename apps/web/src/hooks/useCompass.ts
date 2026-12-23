@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
-import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView } from '@compass/shared';
+import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, TrainingView } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
 import { uploadCenterFile, type FileDetails } from '../lib/files';
 import { useSession } from '../lib/session';
@@ -166,4 +166,18 @@ export const useSubscriptionCard = () => useSubscriptionChange<{ sourceId: strin
 export function useSubscriptionCheckout() {
   const token = useSession(state => state.token)!;
   return useMutation({ mutationFn: (plan: PlanId) => api<{ url: string; email: string }>('/subscription/checkout', { method: 'POST', body: JSON.stringify({ plan }) }, token) });
+}
+
+// ---- Professional features (the server answers 403 plan_required on other plans) ----
+
+/** Fetches one of Professional's reports; the server builds it. */
+export function useAdvancedReportLoader() {
+  const token = useSession(state => state.token)!;
+  return (reportId: AdvancedReportId) => api<ReportTable>(`/reports/${encodeURIComponent(reportId)}`, {}, token);
+}
+
+/** Professional's training files, each with a short-lived download link. */
+export function useTraining(enabled: boolean) {
+  const token = useSession(state => state.token)!;
+  return useQuery({ queryKey: ['training'], queryFn: () => api<TrainingView>('/training', {}, token), enabled, staleTime: 60_000 });
 }

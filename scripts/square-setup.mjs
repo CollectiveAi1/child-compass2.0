@@ -27,8 +27,8 @@ if (wantLinks && !locationId) { console.error('--links needs SQUARE_LOCATION_ID.
 
 const base = environment === 'production' ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com';
 const PLANS = [
-  { key: 'ESSENTIALS', name: 'Essentials', amount: 8900 },
-  { key: 'PROFESSIONAL', name: 'Professional', amount: 14900 },
+  { key: 'ESSENTIALS', name: 'Essentials', amount: 9900 },
+  { key: 'PROFESSIONAL', name: 'Professional', amount: 17900 },
 ];
 
 async function square(path, body) {

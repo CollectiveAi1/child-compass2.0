@@ -32,6 +32,8 @@ export interface FileStorage {
   /** A short-lived link that downloads the object under the given file name. */
   downloadUrl(path: string, fileName: string): Promise<string>;
   remove(path: string): Promise<void>;
+  /** The files directly inside a folder, e.g. "training". */
+  list?(folder: string): Promise<{ name: string; size: number }[]>;
 }
 
 export class StorageError extends Error {}
@@ -88,6 +90,14 @@ export function supabaseFileStorage(options: { url: string; serviceKey: string; 
     },
     async remove(path) {
       await call('DELETE', `/object/${bucket}`, { prefixes: [path] });
+    },
+    async list(folder) {
+      const rows = await call('POST', `/object/list/${bucket}`, { prefix: folder, limit: 100, offset: 0, sortBy: { column: 'name', order: 'asc' } });
+      const items = (Array.isArray(rows) ? rows : Object.values(rows)) as Array<{ id?: string | null; name?: string; metadata?: { size?: number } }>;
+      // Folders come back with no id; Supabase keeps an empty placeholder file in new folders.
+      return items
+        .filter(item => item.id && item.name && !item.name.startsWith('.'))
+        .map(item => ({ name: item.name!, size: Number(item.metadata?.size ?? 0) }));
     },
   };
 }

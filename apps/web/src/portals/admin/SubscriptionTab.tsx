@@ -106,8 +106,8 @@ function CurrentPlan({ view, payments }: { view: SubscriptionView; payments?: Pa
     </Modal> : null}
     {confirming === 'professional' || confirming === 'essentials' ? <Modal title={`Switch to ${PLANS[confirming].name}?`} onClose={() => setConfirming(null)}>
       <p>{confirming === 'professional'
-        ? `Square starts charging ${formatMoney(PLANS.professional.monthlyPrice)} a month from your next billing date${sub.paidThrough ? ` after ${longDate(sub.paidThrough)}` : ''}. The ${PLANS.professional.childLimit}-child limit and advanced reports start now.`
-        : `Square starts charging ${formatMoney(PLANS.essentials.monthlyPrice)} a month from your next billing date${sub.paidThrough ? ` after ${longDate(sub.paidThrough)}` : ''}, when the limit drops to ${PLANS.essentials.childLimit} children and advanced reports end.`}</p>
+        ? `Square starts charging ${formatMoney(PLANS.professional.monthlyPrice)} a month from your next billing date${sub.paidThrough ? ` after ${longDate(sub.paidThrough)}` : ''}. The ${PLANS.professional.childLimit}-child limit, advanced reports, training resources and priority support start now.`
+        : `Square starts charging ${formatMoney(PLANS.essentials.monthlyPrice)} a month from your next billing date${sub.paidThrough ? ` after ${longDate(sub.paidThrough)}` : ''}, when the limit drops to ${PLANS.essentials.childLimit} children and advanced reports, training resources and priority support end.`}</p>
       {error ? <p className="square-error" role="alert">{error}</p> : null}
       <div className="modal-actions"><Button className="button-ghost" onClick={() => setConfirming(null)}>Not now</Button><Button className="button-primary" onClick={() => void run(() => changePlan.mutateAsync({ plan: confirming }))} disabled={busy}>{changePlan.isPending ? 'Saving…' : `Switch to ${PLANS[confirming].name}`}</Button></div>
     </Modal> : null}

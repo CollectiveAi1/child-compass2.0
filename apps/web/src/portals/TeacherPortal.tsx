@@ -103,7 +103,7 @@ export function TeacherPortal() {
   const notifications = data.messages
     .filter(item => item.senderId !== user.id && !item.readBy.includes(user.id))
     .map(item => { const child = data.children.find(entry => entry.id === item.childId); return { id: item.id, title: `Message from ${child ? `${child.firstName}’s` : 'a'} family`, detail: item.body, tone: 'info' as const }; });
-  return <AppShell navigation={navigation} active={active} onNavigate={setActive} centerName={data.center.name} centerDetail={`${data.center.address} · ${data.center.phone}`} notifications={notifications}>
+  return <AppShell navigation={navigation} active={active} onNavigate={setActive} centerName={data.center.name} centerDetail={`${data.center.address} · ${data.center.phone}`} notifications={notifications} support={data.support}>
     <main className={`portal-page teacher-page mode-${mode.tone}`}>
       <div className="teacher-welcome"><div><p className="eyebrow"><span className="live-pulse"/>{mode.label}</p><h1>{mode.title}, {firstName(user.name)}.</h1><p>{mode.note}</p></div><div className="welcome-side"><TimeClockChip data={data}/><div className="room-chip"><span style={{ background: room?.color }}>☀</span><div><b>{room?.name}</b><small>{room?.ageRange}</small></div></div></div></div>
 
