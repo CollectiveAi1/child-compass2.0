@@ -180,7 +180,7 @@ function enrollmentTrends(data: ReportSource): ReportTable {
   const months = [...new Set([
     ...data.enrollments.map(application => application.submittedAt.slice(0, 7)),
     ...data.children.filter(child => child.enrolledOn).map(child => child.enrolledOn!.slice(0, 7)),
-  ])].sort();
+  ])].sort().slice(-12);
   const rows = months.map(month => {
     const applications = data.enrollments.filter(application => application.submittedAt.startsWith(month));
     const started = data.children.filter(child => child.enrolledOn?.startsWith(month)).length;
@@ -191,7 +191,7 @@ function enrollmentTrends(data: ReportSource): ReportTable {
     title: 'Enrollment Trends', subtitle: `${data.children.length} children enrolled · ${data.enrollments.length} family applications on file`,
     columns: ['Month', 'Applications', 'Children applied', 'Inquiry', 'Toured', 'Waitlist', 'Approved', 'Enrolled', 'Declined', 'Children started'],
     rows,
-    footer: `Applications that reached enrolled: ${percent(enrolledStage, data.enrollments.length)}. Each application counts in the month it came in, at the stage it is at now.`,
+    footer: `Applications that reached enrolled: ${percent(enrolledStage, data.enrollments.length)}. Each application counts in the month it came in, at the stage it is at now. Shows the last 12 months with activity.`,
   };
 }
 
@@ -251,11 +251,13 @@ function licensingReadiness(data: ReportSource, now: Date): ReportTable {
   const drills = (Object.keys(DRILL_CADENCE) as DrillType[]).map(type => ({ type, ...drillStatus(data, type, now) }));
   const overdueDrills = drills.filter(drill => drill.overdue);
   const checksNeedingAction = data.complianceChecks.filter(check => check.status !== 'compliant').length;
-  const lastInspection = [...data.inspections].sort((a, b) => b.date.localeCompare(a.date))[0];
+  // The latest visit that has happened; a scheduled one is listed on its own line.
+  const lastInspection = [...data.inspections].filter(inspection => inspection.status !== 'scheduled' && inspection.date <= today).sort((a, b) => b.date.localeCompare(a.date))[0];
+  const nextInspection = [...data.inspections].filter(inspection => inspection.status === 'scheduled' && inspection.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
   const openComplaints = data.complaints.filter(complaint => complaint.status === 'open' || complaint.status === 'investigating').length;
   const enrolled = data.children.length;
   const rows: (string | number)[][] = [
-    ['Inspections', data.inspections.some(inspection => inspection.status === 'failed') ? 'Attention' : 'Good', lastInspection ? `Last: ${INSPECTION_TYPE_LABEL[lastInspection.type] ?? lastInspection.type} on ${reportDate(lastInspection.date)}, ${lastInspection.status.replace('_', ' ')}` : 'None on record'],
+    ['Inspections', data.inspections.some(inspection => inspection.status === 'failed') ? 'Attention' : 'Good', `${lastInspection ? `Last: ${INSPECTION_TYPE_LABEL[lastInspection.type] ?? lastInspection.type} on ${reportDate(lastInspection.date)}, ${lastInspection.status.replace('_', ' ')}` : 'None on record'}${nextInspection ? ` · next: ${INSPECTION_TYPE_LABEL[nextInspection.type] ?? nextInspection.type} on ${reportDate(nextInspection.date)}` : ''}`],
     ['Violations', openViolations ? 'Attention' : 'Clear', `${openViolations} open of ${data.violations.length} cited`],
     ['Corrective actions', overdueActions ? 'Overdue' : 'On track', `${overdueActions} past due`],
     ['Complaints', openComplaints ? 'In progress' : 'Clear', `${openComplaints} open of ${data.complaints.length} on record`],

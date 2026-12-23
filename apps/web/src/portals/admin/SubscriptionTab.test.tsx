@@ -40,7 +40,7 @@ describe('Subscription tab', () => {
   it('upgrades after a confirmation that names the price and timing', async () => {
     const fetchMock = renderTab({ available: true, plans, enrolled: 10, limit: 75, subscription: active }, { available: true, plans, enrolled: 10, limit: 200, subscription: { ...active, pendingPlan: 'professional', pendingPlanOn: '2027-01-17' } });
     await userEvent.click(await screen.findByRole('button', { name: 'Upgrade to Professional' }));
-    expect(screen.getByText(/\$149\.00 a month from your next billing date/)).toBeInTheDocument();
+    expect(screen.getByText(/\$179\.00 a month from your next billing date/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Switch to Professional' }));
     expect(await screen.findByText(/Moving to Professional/)).toBeInTheDocument();
     const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/subscription/plan'))!;

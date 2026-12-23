@@ -489,6 +489,9 @@ describe('center subscriptions', () => {
 });
 
 describe('plan features', () => {
+  const previousSecret = process.env.JWT_SECRET;
+  beforeAll(() => { process.env.JWT_SECRET = 'test-secret-that-is-not-the-demo-one'; });
+  afterAll(() => { if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; });
   beforeEach(() => resetDemoStore());
 
   it('keeps Professional’s reports, training and priority support from Essentials, on the server', async () => {
@@ -506,7 +509,8 @@ describe('plan features', () => {
     expect((await request(ctx.app).get('/api/reports/no-such-report').set(auth(session.token))).status).toBe(404);
 
     // An upgrade opens them right away, before Square bills the new price.
-    expect((await request(ctx.app).post('/api/subscription/plan').set(auth(session.token)).send({ plan: 'professional' })).status).toBe(200);
+    const upgrade = await request(ctx.app).post('/api/subscription/plan').set(auth(session.token)).send({ plan: 'professional' });
+    expect(upgrade.status, JSON.stringify(upgrade.body)).toBe(200);
     const upgraded = await request(ctx.app).get('/api/dashboard').set(auth(session.token));
     expect(upgraded.body.access).toMatchObject({ plan: 'professional', childLimit: 200 });
     expect(upgraded.body.support.priority).toBe(true);
@@ -521,7 +525,8 @@ describe('plan features', () => {
 
   it('leaves centers without a plan unlimited unless COMPASS_UNSUBSCRIBED_PLAN=essentials', async () => {
     const ctx = setup();
-    expect((await request(ctx.app).post('/api/centers').send({ centerName: 'Oak Tree', name: 'Rae Oak', email: 'rae@oak.test' })).status).toBe(201);
+    const opened = await request(ctx.app).post('/api/centers').send({ centerName: 'Oak Tree', name: 'Rae Oak', email: 'rae@oak.test' });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
     const session = await signInDirector(ctx, 'rae@oak.test');
     const centerId = session.user.centerId;
     await ctx.data.withCenter(centerId, () => {
