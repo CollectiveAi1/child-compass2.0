@@ -2,6 +2,7 @@ import type { Express, NextFunction, Request, RequestHandler, Response } from 'e
 import { z } from 'zod';
 import type { AuthConfig, Child, InviteResult, PlanOffer, User } from '@compass/shared';
 import { hasPrivateSecret, signUser } from './auth';
+import type { AdminAlerts } from './alerts';
 import { IdentityError, type Identity } from './identity';
 import { CenterNotFound, type CenterData } from './persistence';
 import { DEMO_CENTER_ID, createCenterStore, store, today } from './store';
@@ -23,6 +24,10 @@ export interface AccountContext {
   appUrl(req: Request): string;
   /** Plans with a public Square checkout link, for the sign-in page. */
   plans?: () => PlanOffer[];
+  /** Emails to the people who run Child Care Compass, e.g. when a new center subscribes. */
+  alerts?: AdminAlerts;
+  /** The time zone alert emails give times in (IANA name). */
+  alertTimeZone?: string;
 }
 
 export const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;

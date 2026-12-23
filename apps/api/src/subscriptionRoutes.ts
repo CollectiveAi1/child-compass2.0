@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { CenterSubscription, PlanId, PlanOffer, SubscriptionView, User } from '@compass/shared';
 import { PLAN_ORDER, PLANS, subscriptionLock } from '@compass/shared';
 import { currentAccess } from './planAccess';
+import { newCenterAlert, sendAlert, unopenedPaymentAlert } from './alerts';
 import { allow, authenticate, type AuthRequest } from './auth';
 import { asyncRoute, initials, uid, type AccountContext } from './accounts';
 import { IdentityError } from './identity';
@@ -94,7 +95,12 @@ async function welcomeDirector(accounts: AccountContext, appUrl: string, email: 
  * director's existing center (started from the app) or opens a new center
  * and emails its director a login. Safe to run any number of times.
  */
-export async function syncSubscription(service: SubscriptionService, accounts: AccountContext, appUrl: string, subscriptionId: string, send: Send = () => undefined): Promise<SyncOutcome> {
+export interface SyncOptions {
+  /** Alert the admins when a paid subscription can't open a center. Set for one event per payment, so retries don't repeat it. */
+  alertUnopened?: boolean;
+}
+
+export async function syncSubscription(service: SubscriptionService, accounts: AccountContext, appUrl: string, subscriptionId: string, send: Send = () => undefined, options: SyncOptions = {}): Promise<SyncOutcome> {
   const state = await readSquareState(service.client, subscriptionId);
   if (!state) return { result: 'not_found' };
   const first = reconcileSubscription(service.config, state.square, state.invoice, state.card, undefined);
@@ -127,6 +133,12 @@ export async function syncSubscription(service: SubscriptionService, accounts: A
   const email = customer?.email_address?.trim();
   if (!customer || !email || !z.string().email().safeParse(email).success) {
     console.error('Square subscription has no customer email; no center opened', subscriptionId);
+    if (options.alertUnopened) {
+      await sendAlert(accounts.alerts, unopenedPaymentAlert({
+        squareSubscriptionId: subscriptionId, squareCustomerId: state.square.customer_id, at: new Date(), timeZone: accounts.alertTimeZone,
+        reason: !customer ? 'Square has no customer on this subscription.' : email ? `The customer's email address in Square (${email}) is not a valid address.` : 'The customer in Square has no email address, so there is no one to make the director.',
+      }));
+    }
     return { result: 'no_email' };
   }
 
@@ -134,12 +146,19 @@ export async function syncSubscription(service: SubscriptionService, accounts: A
   const centerId = await data.subscriptions.claimSubscription(subscriptionId, known ?? requested ?? uid('center'), customer.id);
 
   // An existing center whose director started the checkout from the app.
-  const joined = await data.withCenter(centerId, () => { applyState(service, state); return true; }).catch(error => {
-    if (error instanceof CenterNotFound) return false;
+  const joined = await data.withCenter(centerId, () => {
+    applyState(service, state);
+    const director = store().users.find(user => user.role === 'admin' && user.email.toLowerCase() === email.toLowerCase());
+    return { centerName: store().center.name, directorName: director?.name ?? directorNameFor(customer) };
+  }).catch(error => {
+    if (error instanceof CenterNotFound) return undefined;
     throw error;
   });
   if (joined) {
     send('data:updated', { type: 'center', id: centerId }, centerId);
+    await sendAlert(accounts.alerts, newCenterAlert({
+      ...joined, plan: first.subscription.plan, directorEmail: email, at: new Date(), timeZone: accounts.alertTimeZone, existingCenter: true, login: { sent: true }, appUrl,
+    }));
     return { result: 'linked', centerId };
   }
 
@@ -147,11 +166,24 @@ export async function syncSubscription(service: SubscriptionService, accounts: A
   const name = directorNameFor(customer);
   const admin: User = { id: uid('user'), centerId, name, email, role: 'admin', avatar: initials(name), classroomIds: [], childIds: [], title: 'Director', hiredOn: today(), credentials: [] };
   const opening: CenterSubscription = { ...first.subscription, openedBySquare: true };
-  const created = await data.createCenter(createCenterStore({ id: centerId, name: centerNameFor(customer), address: '', phone: '', license: '', capacity: 0, autoWeeklyBilling: false, subscription: opening }, admin));
-  await data.withCenter(centerId, async () => {
-    if (!created) applyState(service, state); // another run opened it first
-    await welcomeDirector(accounts, appUrl, email);
-  });
+  const centerName = centerNameFor(customer);
+  const created = await data.createCenter(createCenterStore({ id: centerId, name: centerName, address: '', phone: '', license: '', capacity: 0, autoWeeklyBilling: false, subscription: opening }, admin));
+  let after: CenterSubscription | undefined;
+  try {
+    await data.withCenter(centerId, async () => {
+      if (!created) applyState(service, state); // another run opened it first
+      try { await welcomeDirector(accounts, appUrl, email); } finally { after = store().center.subscription; }
+    });
+  } finally {
+    // Only the run that opened the center alerts, once, even if the login email
+    // failed and Square will retry. The alert can't stop the center opening.
+    if (created) {
+      await sendAlert(accounts.alerts, newCenterAlert({
+        centerName, plan: after?.plan ?? opening.plan, directorName: name, directorEmail: email, at: new Date(), timeZone: accounts.alertTimeZone,
+        login: after?.welcomeSentAt ? { sent: true } : { sent: false, ...(after?.setupIssue ? { issue: after.setupIssue } : {}) }, appUrl,
+      }));
+    }
+  }
   return { result: 'opened', centerId };
 }
 
@@ -184,7 +216,9 @@ export function registerSquareRoutes(app: Express, accounts: AccountContext, ser
     const subscriptionId = subscriptionIdOf(event);
     // Events about anything else (other invoices, test pings) are acknowledged and skipped.
     if (!subscriptionId) return res.json({ ok: true, result: 'ignored' });
-    const outcome = await syncSubscription(service, accounts, accounts.appUrl(req), subscriptionId, send);
+    // One alert per payment that couldn't open a center: invoice.payment_made comes once per paid invoice.
+    const type = (event as { type?: unknown }).type;
+    const outcome = await syncSubscription(service, accounts, accounts.appUrl(req), subscriptionId, send, { alertUnopened: type === 'invoice.payment_made' });
     return res.json({ ok: true, ...outcome });
   }));
 

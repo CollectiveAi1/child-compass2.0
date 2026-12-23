@@ -11,6 +11,7 @@ import { createMemoryCenters, createSupabasePersistence, type CenterData } from 
 import { createSupabaseIdentity, type Identity } from './identity';
 import { canSee, createFileStorage, fileMeta, fileStorageInfo, registerFileRoutes, storageErrors, type FileStorage } from './files';
 import { createPaymentsFromEnv, describeCard, PaymentError, type PaymentService } from './square';
+import { createAlertsFromEnv, type AdminAlerts } from './alerts';
 import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
 import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
@@ -202,6 +203,8 @@ export interface AppOptions {
   payments?: PaymentService;
   /** Center subscriptions through Square. Defaults to the SQUARE_WEBHOOK_* and SQUARE_PLAN_* variables; without them, centers have no plan. */
   subscriptions?: SubscriptionService;
+  /** Alert emails to the people who run Child Care Compass. Defaults to COMPASS_ALERT_EMAILS and the COMPASS_SMTP_* variables; without them, no alerts. */
+  alerts?: AdminAlerts;
 }
 
 const envDemo = () => process.env.COMPASS_DEMO_LOGIN === '1';
@@ -234,6 +237,8 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     openSignup: options.openSignup ?? (process.env.COMPASS_OPEN_SIGNUP === '1' || (process.env.COMPASS_OPEN_SIGNUP !== '0' && !subscriptions)),
     plans: () => subscriptions ? planOffers(subscriptions).filter(plan => plan.checkoutUrl) : [],
     appUrl: req => (configuredUrl ?? `${req.protocol}://${req.get('host')}`).replace(/\/+$/, ''),
+    alerts: 'alerts' in options ? options.alerts : createAlertsFromEnv(),
+    alertTimeZone: process.env.COMPASS_ALERT_TIME_ZONE?.trim() || 'America/New_York',
   };
   // Every live update goes only to the center whose records changed.
   const broadcast = (event: string, payload: unknown) => send(event, payload, store().center.id);

@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { ADVANCED_REPORT_LIST, buildAdvancedReport, subscriptionLock, type CenterSubscription } from '@compass/shared';
+import type { AdminAlerts, AlertMessage } from './alerts';
 import { createApp } from './app';
 import { createMemoryCenters } from './persistence';
 import {
@@ -99,14 +100,14 @@ function fakeSquare() {
   return { client, subscriptions, invoices, customers, calls, subscribe };
 }
 
-function setup() {
+function setup(alerts?: AdminAlerts) {
   const auth = fakeIdentity();
   const data = createMemoryCenters();
   const square = fakeSquare();
   const config = readSubscriptionConfig(env)!;
   const events: { event: string; centerId: string }[] = [];
   const { app } = createApp((event, _payload, centerId) => { events.push({ event, centerId }); }, shop, {
-    data, identity: auth.identity, demoLogin: false, openSignup: true, appUrl: 'https://compass.test', subscriptions: { config, client: square.client },
+    data, identity: auth.identity, demoLogin: false, openSignup: true, appUrl: 'https://compass.test', subscriptions: { config, client: square.client }, alerts,
   });
   return { app, data, square, config, events, ...auth };
 }
@@ -485,6 +486,102 @@ describe('center subscriptions', () => {
       for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
       Object.assign(process.env, saved);
     }
+  });
+});
+
+/** Alerts kept in a list; `fail` makes every send throw. */
+function fakeAlerts(fail = false) {
+  const sent: AlertMessage[] = [];
+  const alerts: AdminAlerts = {
+    recipients: ['owner@compass.test'],
+    async send(message) {
+      if (fail) throw new Error('SMTP is down');
+      sent.push(message);
+    },
+  };
+  return { alerts, sent };
+}
+
+describe('new-center alerts', () => {
+  const previousSecret = process.env.JWT_SECRET;
+  beforeAll(() => { process.env.JWT_SECRET = 'test-secret-that-is-not-the-demo-one'; });
+  afterAll(() => { if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; });
+  beforeEach(() => resetDemoStore());
+
+  it('emails the admins once when a subscription opens a new center', async () => {
+    const { alerts, sent } = fakeAlerts();
+    const ctx = setup(alerts);
+    const { subscription } = ctx.square.subscribe({ email: 'ada@sunny.test', company: 'Sunny Days Learning', variation: 'VAR_PRO' });
+    expect((await deliver(ctx, subscriptionEvent(subscription))).body.result).toBe('opened');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe('New center: Sunny Days Learning (Professional)');
+    expect(sent[0].text).toContain('Center: Sunny Days Learning');
+    expect(sent[0].text).toContain('Plan: Professional ($179/month)');
+    expect(sent[0].text).toContain('Director: Ada Lane');
+    expect(sent[0].text).toContain('Director email: ada@sunny.test');
+    expect(sent[0].text).toMatch(/Signed up: [A-Z][a-z]+ \d+, 20\d\d at \d+:\d\d [AP]M E[SD]T/);
+    expect(sent[0].text).toContain('has been emailed a link to set a password');
+
+    // Square's later events for the same checkout don't alert again.
+    await deliver(ctx, event('invoice.payment_made', { invoice: { id: subscription.invoice_ids![0], subscription_id: subscription.id } }));
+    await deliver(ctx, subscriptionEvent(subscription, 'subscription.updated'));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('opens the center and sends the welcome email even when the alert fails', async () => {
+    const { alerts } = fakeAlerts(true);
+    const ctx = setup(alerts);
+    const { subscription } = ctx.square.subscribe({ email: 'ada@sunny.test' });
+    const outcome = await deliver(ctx, subscriptionEvent(subscription));
+    expect(outcome.status).toBe(200);
+    expect(outcome.body.result).toBe('opened');
+    expect(ctx.sent.filter(item => item.kind === 'invite')).toHaveLength(1);
+    expect((await centerSubscription(ctx, outcome.body.centerId))?.welcomeSentAt).toBeTruthy();
+  });
+
+  it('says in the alert when the director’s login could not be sent', async () => {
+    const { alerts, sent } = fakeAlerts();
+    const ctx = setup(alerts);
+    await request(ctx.app).post('/api/centers').send({ centerName: 'Oak', name: 'Rae', email: 'ada@sunny.test' });
+    await signInDirector(ctx, 'ada@sunny.test');
+    const { subscription } = ctx.square.subscribe({ email: 'ada@sunny.test' });
+    expect((await deliver(ctx, subscriptionEvent(subscription))).body.result).toBe('opened');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/login email has not gone out yet\. .*already signs in to another/);
+  });
+
+  it('alerts when an existing center subscribes from the app', async () => {
+    const { alerts, sent } = fakeAlerts();
+    const ctx = setup(alerts);
+    await request(ctx.app).post('/api/centers').send({ centerName: 'Oak Tree', name: 'Rae Moss', email: 'rae@oak.test' });
+    const session = await signInDirector(ctx, 'rae@oak.test');
+    await request(ctx.app).post('/api/subscription/checkout').set(auth(session.token)).send({ plan: 'essentials' });
+    const { subscription } = ctx.square.subscribe({ email: 'rae@oak.test' });
+    expect((await deliver(ctx, subscriptionEvent(subscription))).body.result).toBe('linked');
+    expect(sent.map(item => item.subject)).toEqual(['Center subscribed: Oak Tree (Essentials)']);
+    expect(sent[0].text).toContain('Director: Rae Moss');
+  });
+
+  it('alerts once per payment that could not open a center', async () => {
+    const { alerts, sent } = fakeAlerts();
+    const ctx = setup(alerts);
+    const { subscription, customer } = ctx.square.subscribe({ email: 'ada@sunny.test' });
+    delete customer.email_address;
+    expect((await deliver(ctx, subscriptionEvent(subscription))).body.result).toBe('no_email');
+    expect(sent).toHaveLength(0);
+    const paid = await deliver(ctx, event('invoice.payment_made', { invoice: { id: subscription.invoice_ids![0], subscription_id: subscription.id } }));
+    expect(paid.body.result).toBe('no_email');
+    expect(sent.map(item => item.subject)).toEqual(['Action needed: Square payment received, no center opened']);
+    expect(sent[0].text).toContain(`Square subscription: ${subscription.id}`);
+    expect(sent[0].text).toContain('has no email address');
+  });
+
+  it('sends nothing for a subscription still waiting for payment', async () => {
+    const { alerts, sent } = fakeAlerts();
+    const ctx = setup(alerts);
+    const { subscription } = ctx.square.subscribe({ email: 'ada@sunny.test', invoice: 'PAYMENT_PENDING' });
+    expect((await deliver(ctx, subscriptionEvent(subscription))).body.result).toBe('waiting_for_payment');
+    expect(sent).toHaveLength(0);
   });
 });
 

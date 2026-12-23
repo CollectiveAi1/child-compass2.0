@@ -113,6 +113,16 @@ Other plans get `403 plan_required` from those routes, and the enrollment limit 
 
 A half-finished setup (some of the required variables set, some missing) logs which ones are missing and leaves subscriptions off.
 
+**New-center alerts.** When a subscription opens a new center, or an existing center subscribes from the app, the people who run Child Care Compass get one email with the center's name, plan, director, director's email and time, and whether the director's login email went out. If Square takes a payment but no center can be opened (the customer has no email address in Square), they get an "Action needed" email instead, once per paid invoice. Supabase only sends its own sign-in emails, so alerts go straight through the same SMTP account Supabase uses (Supabase → Authentication → Emails → SMTP settings). An alert that fails or takes more than 4 seconds is logged and skipped: it never stops a center opening or its welcome email.
+
+| Variable | What it is |
+| --- | --- |
+| `COMPASS_ALERT_EMAILS` | Who gets alerts, comma-separated. Unset, alerts are off |
+| `COMPASS_SMTP_HOST`, `COMPASS_SMTP_PORT` | The SMTP server and port (default `465`; `587` uses STARTTLS) |
+| `COMPASS_SMTP_USER`, `COMPASS_SMTP_PASS` | The SMTP username and password (secret) |
+| `COMPASS_SMTP_FROM` | The sender, e.g. `Child Care Compass <noreply@yourdomain.com>` |
+| `COMPASS_ALERT_TIME_ZONE` | Optional: the time zone alert times are given in (default `America/New_York`) |
+
 Serverless notes:
 
 - **Real-time sync**: Vercel functions can’t hold WebSocket connections, so the client automatically falls back from Socket.IO to 15-second polling. The self-hosted server (`npm start`) keeps full WebSocket sync.
