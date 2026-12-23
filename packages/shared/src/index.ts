@@ -58,6 +58,8 @@ export interface Center {
    * limits apply to them.
    */
   subscription?: CenterSubscription;
+  /** The center's next CACFP (food program) renewal date, as the director sets it. */
+  cacfpRenewalDate?: string;
 }
 
 // ---- Center subscriptions (Square) ----
@@ -437,9 +439,9 @@ export interface CacfpClaim {
   daysInMonth: number;
 }
 
-export type DocumentCategory = 'forms' | 'policies' | 'newsletters' | 'attendance' | 'financial' | 'medical' | 'enrollment' | 'licensing' | 'curriculum' | 'other';
+export type DocumentCategory = 'forms' | 'policies' | 'newsletters' | 'attendance' | 'financial' | 'medical' | 'enrollment' | 'licensing' | 'curriculum' | 'personnel' | 'other';
 
-export const DOCUMENT_CATEGORIES: DocumentCategory[] = ['forms', 'policies', 'newsletters', 'attendance', 'financial', 'medical', 'enrollment', 'licensing', 'curriculum', 'other'];
+export const DOCUMENT_CATEGORIES: DocumentCategory[] = ['forms', 'policies', 'newsletters', 'attendance', 'financial', 'medical', 'enrollment', 'licensing', 'curriculum', 'personnel', 'other'];
 
 /**
  * Who can open a center file, besides directors (who see every file) and the
@@ -449,10 +451,11 @@ export const DOCUMENT_CATEGORIES: DocumentCategory[] = ['forms', 'policies', 'ne
  * - everyone: all staff and every family at the center
  * - classroom: that classroom's teachers and families (classroomId)
  * - family: one child's parents and that child's teachers (childId)
+ * - person: one staff member's own file (staffId), seen by that person and directors
  */
-export type FileAudience = 'admins' | 'staff' | 'everyone' | 'classroom' | 'family';
+export type FileAudience = 'admins' | 'staff' | 'everyone' | 'classroom' | 'family' | 'person';
 
-export const FILE_AUDIENCES: FileAudience[] = ['admins', 'staff', 'everyone', 'classroom', 'family'];
+export const FILE_AUDIENCES: FileAudience[] = ['admins', 'staff', 'everyone', 'classroom', 'family', 'person'];
 
 export interface CenterDocument {
   id: string;
@@ -467,6 +470,10 @@ export interface CenterDocument {
   audience?: FileAudience;
   classroomId?: string;
   childId?: string;
+  /** For a staff member's own file (audience person): whose file it is. */
+  staffId?: string;
+  /** For a staff member's file: the credential it proves, by name (e.g. "CPR & First Aid"). */
+  credential?: string;
   uploadedById?: string;
   note?: string;
   /** inline: bytes kept with the record (small files). bucket: kept in file storage. */
@@ -615,8 +622,40 @@ export interface ComplianceCheck {
   category: 'monitoring' | 'health_safety';
   item: string;
   status: ComplianceCheckStatus;
+  /** Empty until someone first checks the item. */
   lastChecked: string;
 }
+
+/**
+ * Starting checklists a new center can load in one tap: common items that
+ * licensing specialists look at on site and on monitoring visits. They are a
+ * starting point, not a copy of any state's rules; centers add their own
+ * items and remove any of these.
+ */
+export const STANDARD_CHECKLISTS: Record<ComplianceCheck['category'], string[]> = {
+  monitoring: [
+    'Daily attendance records complete and signed',
+    'Staff/child ratio logs current for all classrooms',
+    'Medication administration logs double-signed',
+    'Child files audited (immunizations, contacts, physicals)',
+    'Staff files audited (credentials, background checks)',
+    'Incident reports filed and parent-signed within 24 hours',
+    'Emergency drill log current (fire monthly, tornado and lockdown quarterly)',
+    'Written policies posted and parent handbook acknowledged',
+  ],
+  health_safety: [
+    'Smoke detectors and fire extinguishers inspected',
+    'First aid kits stocked in every classroom and vehicle',
+    'Cleaning chemicals locked and out of reach',
+    'Playground surfacing depth measured and raked',
+    'Emergency numbers and evacuation maps posted in each room',
+    'Daily sanitization schedule completed and initialed',
+    'Outlets covered and cords out of children’s reach',
+    'Safe-sleep practices followed in the infant room (cribs bare, babies on backs)',
+    'Food stored, labeled and refrigerated at safe temperatures',
+    'Handwashing sinks stocked with soap and paper towels',
+  ],
+};
 
 export interface Curriculum {
   id: string;

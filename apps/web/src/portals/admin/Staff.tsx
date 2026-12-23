@@ -1,17 +1,77 @@
 import { useState } from 'react';
-import { BadgeCheck, Download, Mail, Pencil, Phone, Printer, ShieldAlert, Timer, Trash2, UserPlus, Users } from 'lucide-react';
-import type { DashboardData, InviteResult, StaffCredential, User } from '@compass/shared';
-import { formatMinutes, timeEntryMinutes, weekMondayOf } from '@compass/shared';
+import { AnimatePresence } from 'framer-motion';
+import { BadgeCheck, Download, FileText, FolderOpen, Mail, Paperclip, Pencil, Phone, Printer, ShieldAlert, Timer, Trash2, Upload, UserPlus, Users, X } from 'lucide-react';
+import type { CenterDocument, DashboardData, InviteResult, StaffCredential, User } from '@compass/shared';
+import { DOCUMENT_CATEGORIES, formatMinutes, timeEntryMinutes, weekMondayOf } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
-import { useAddStaff, useAddTimeEntry, useDeleteTimeEntry, useUpdateStaff } from '../../hooks/useCompass';
+import { FileForm } from '../../components/FileCabinet';
+import { useAddStaff, useAddTimeEntry, useDeleteDocument, useDeleteTimeEntry, useUpdateStaff } from '../../hooks/useCompass';
+import { categoryLabel, downloadCenterFile } from '../../lib/files';
+import { formatBytes } from '../../lib/reports';
+import { useSession } from '../../lib/session';
 import { downloadCsv, printReport } from '../../lib/reports';
 import { staffReport, timesheetReport } from './reportDefs';
 import { daysUntil, fmtDate, fmtShortDate, fmtTime, roomName, SectionHead, StatCard, todayIso } from './common';
 import { InviteNotice, invitesFrom, ResendInviteButton } from './invites';
 
 function credentialTone(credential: StaffCredential): 'ok' | 'warning' | 'expired' {
+  if (!credential.expires) return 'ok';
   const days = daysUntil(credential.expires);
   return days < 0 ? 'expired' : days <= 30 ? 'warning' : 'ok';
+}
+
+const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
+const oneYearOn = () => { const date = new Date(); date.setFullYear(date.getFullYear() + 1); return date.toISOString().slice(0, 10); };
+
+/** The files kept in one staff member's own staff file. */
+export const staffFilesOf = (data: DashboardData, staffId: string) => data.documents.filter(document => document.audience === 'person' && document.staffId === staffId);
+
+// One staff member's own file: certificates, background checks, training
+// records. Directors and that staff member see these files; no one else does.
+export function StaffFilesModal({ data, member, onClose }: { data: DashboardData; member: User; onClose: () => void }) {
+  const token = useSession(state => state.token)!;
+  const remove = useDeleteDocument();
+  const [uploading, setUploading] = useState<{ credential?: string } | null>(null);
+  const [error, setError] = useState('');
+  const files = staffFilesOf(data, member.id);
+  const credentials = (member.credentials ?? []).filter(credential => credential.name);
+  const download = async (document: CenterDocument) => {
+    setError('');
+    try { await downloadCenterFile(document.id, document.name, token); } catch (failure) { setError(errorText(failure, 'Download failed.')); }
+  };
+  const destroy = async (document: CenterDocument) => {
+    if (!window.confirm(`Remove “${document.name}” from ${member.name}’s staff file?`)) return;
+    setError('');
+    try { await remove.mutateAsync({ documentId: document.id }); } catch (failure) { setError(errorText(failure, 'Could not remove the file.')); }
+  };
+  if (uploading) return <FileForm data={data} categories={DOCUMENT_CATEGORIES} defaultCategory="personnel" defaultAudience="person" staffFile={{ staffId: member.id, credential: uploading.credential }} onClose={() => setUploading(null)}/>;
+  return <Modal title={`${member.name}’s files`} eyebrow="Staff file" onClose={onClose} wide>
+    <p className="muted-note">Certificates, background checks and other records for {member.name.split(' ')[0]}. Only directors and {member.name.split(' ')[0]} can open them.</p>
+    {error ? <p className="form-error" role="alert">{error}</p> : null}
+    {credentials.length ? <div className="staff-file-credentials">
+      <h3>Credentials</h3>
+      {credentials.map(credential => {
+        const proof = files.filter(document => document.credential === credential.name);
+        return <div className="staff-file-row" key={credential.name + credential.expires}>
+          <span className={`credential-chip tone-${credentialTone(credential)}`}><BadgeCheck size={13}/>{credential.name}{credential.expires ? <small>exp {fmtDate(credential.expires)}</small> : null}</span>
+          <span className="staff-file-proof">{proof.length ? proof.map(document => <button type="button" key={document.id} className="link-button" onClick={() => void download(document)}><Paperclip size={13}/> {document.name}</button>) : <small>No copy on file</small>}</span>
+          <Button type="button" className="button-soft button-compact" onClick={() => setUploading({ credential: credential.name })}><Upload size={14}/> {proof.length ? 'Add another' : 'Attach copy'}</Button>
+        </div>;
+      })}
+    </div> : null}
+    <div className="staff-file-list">
+      <header><h3>All files</h3><Button type="button" className="button-primary button-compact" onClick={() => setUploading({})}><Upload size={14}/> Upload file</Button></header>
+      {files.length ? files.map(document => <div className="document-row" key={document.id}>
+        <span className="doc-icon"><FileText size={16}/></span>
+        <div><b>{document.name}</b><small>{categoryLabel(document.category)}{document.credential ? ` · ${document.credential}` : ''} · {formatBytes(document.size)} · {document.uploadedBy} · {fmtDate(document.uploadedAt.slice(0, 10))}</small>{document.note ? <small className="file-note">{document.note}</small> : null}</div>
+        <div className="row-actions">
+          <Button type="button" className="button-soft button-compact" aria-label={`Download ${document.name}`} onClick={() => void download(document)}><Download size={14}/></Button>
+          <Button type="button" className="button-ghost button-compact" aria-label={`Delete ${document.name}`} disabled={remove.isPending} onClick={() => void destroy(document)}><Trash2 size={14}/></Button>
+        </div>
+      </div>) : <p className="empty-note">No files in {member.name.split(' ')[0]}’s staff file yet.</p>}
+    </div>
+    <div className="modal-actions"><Button type="button" className="button-primary" onClick={onClose}>Done</Button></div>
+  </Modal>;
 }
 
 function StaffModal({ data, member, onClose }: { data: DashboardData; member?: User; onClose: () => void }) {
@@ -50,12 +110,14 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
         </label>)}</div>
       </fieldset>
       <fieldset className="mini-fieldset"><legend>Credentials</legend>
-        {form.credentials.map((credential, index) => <div className="form-row form-row-3" key={index}>
-          <input aria-label="Credential name" maxLength={80} value={credential.name} onChange={event => setCredential(index, { name: event.target.value })} placeholder="CPR & First Aid"/>
-          <input aria-label="Issued date" type="date" value={credential.issued} onChange={event => setCredential(index, { issued: event.target.value })}/>
-          <input aria-label="Expiry date" type="date" value={credential.expires} onChange={event => setCredential(index, { expires: event.target.value })}/>
+        {form.credentials.map((credential, index) => <div className="credential-edit-row" key={index}>
+          <label>Credential<input required maxLength={80} value={credential.name} onChange={event => setCredential(index, { name: event.target.value })} placeholder="CPR & First Aid"/></label>
+          <label>Issued<input type="date" value={credential.issued} onChange={event => setCredential(index, { issued: event.target.value })}/></label>
+          <label>Expires<input type="date" value={credential.expires} min={credential.issued || undefined} onChange={event => setCredential(index, { expires: event.target.value })}/></label>
+          <button type="button" className="icon-button credential-remove" aria-label={`Remove ${credential.name || 'this credential'}`} onClick={() => setForm(current => ({ ...current, credentials: current.credentials.filter((_, i) => i !== index) }))}><X size={16}/></button>
         </div>)}
-        <Button type="button" className="button-ghost button-compact" onClick={() => setForm({ ...form, credentials: [...form.credentials, { name: '', issued: todayIso(), expires: todayIso() }] })}>+ Add credential</Button>
+        <Button type="button" className="button-ghost button-compact" onClick={() => setForm({ ...form, credentials: [...form.credentials, { name: '', issued: todayIso(), expires: oneYearOn() }] })}>+ Add credential</Button>
+        {member ? <p className="field-hint">To keep a copy of a certificate, save here, then use Files on {member.name.split(' ')[0]}’s card.</p> : null}
       </fieldset>
       {error ? <div className="form-error" role="alert">{error}</div> : null}
       <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-primary" disabled={busy}>{busy ? 'Saving…' : member ? 'Save changes' : 'Add team member'}</Button></div>
@@ -67,11 +129,14 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
 function TimeEntryModal({ data, onClose }: { data: DashboardData; onClose: () => void }) {
   const create = useAddTimeEntry();
   const [form, setForm] = useState({ userId: data.staff[0]?.id ?? '', date: todayIso(), timeIn: '08:00', timeOut: '16:00' });
+  const [error, setError] = useState('');
   return <Modal title="Add a time entry" eyebrow="Timesheet correction" onClose={onClose}>
     <form className="stacked-form" onSubmit={async event => {
-      event.preventDefault();
-      await create.mutateAsync({ userId: form.userId, clockIn: new Date(`${form.date}T${form.timeIn}`).toISOString(), clockOut: new Date(`${form.date}T${form.timeOut}`).toISOString() });
-      onClose();
+      event.preventDefault(); setError('');
+      try {
+        await create.mutateAsync({ userId: form.userId, clockIn: new Date(`${form.date}T${form.timeIn}`).toISOString(), clockOut: new Date(`${form.date}T${form.timeOut}`).toISOString() });
+        onClose();
+      } catch (failure) { setError(errorText(failure, 'Could not add this time entry.')); }
     }}>
       <div className="form-row">
         <label>Team member<select value={form.userId} onChange={event => setForm({ ...form, userId: event.target.value })}>{data.staff.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
@@ -81,6 +146,7 @@ function TimeEntryModal({ data, onClose }: { data: DashboardData; onClose: () =>
         <label>Clock in<input type="time" required value={form.timeIn} onChange={event => setForm({ ...form, timeIn: event.target.value })}/></label>
         <label>Clock out<input type="time" required value={form.timeOut} onChange={event => setForm({ ...form, timeOut: event.target.value })}/></label>
       </div>
+      {error ? <div className="form-error" role="alert">{error}</div> : null}
       <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-primary" disabled={create.isPending || form.timeOut <= form.timeIn}>{create.isPending ? 'Saving…' : 'Add entry'}</Button></div>
     </form>
   </Modal>;
@@ -154,6 +220,8 @@ function TimeClockSection({ data }: { data: DashboardData }) {
 export function StaffTab({ data }: { data: DashboardData }) {
   const [editing, setEditing] = useState<User | null>(null);
   const [adding, setAdding] = useState(false);
+  const [filesFor, setFilesFor] = useState<string | null>(null);
+  const filesMember = data.staff.find(member => member.id === filesFor);
   const expiring = data.staff.flatMap(member => (member.credentials ?? []).filter(credential => credentialTone(credential) !== 'ok').map(credential => ({ member, credential })));
   const report = () => staffReport(data);
 
@@ -179,7 +247,10 @@ export function StaffTab({ data }: { data: DashboardData }) {
       <header>
         <Avatar label={member.name} tone={member.role === 'admin' ? 'sky' : 'mint'}/>
         <div><h3>{member.name}</h3><p>{member.title ?? 'Teacher'}</p></div>
-        <Button className="button-soft button-compact" onClick={() => setEditing(member)}><Pencil size={14}/> Edit</Button>
+        <div className="row-actions">
+          <Button className="button-soft button-compact" aria-label={`Files for ${member.name}`} onClick={() => setFilesFor(member.id)}><FolderOpen size={14}/> Files{staffFilesOf(data, member.id).length ? ` (${staffFilesOf(data, member.id).length})` : ''}</Button>
+          <Button className="button-soft button-compact" aria-label={`Edit ${member.name}`} onClick={() => setEditing(member)}><Pencil size={14}/> Edit</Button>
+        </div>
       </header>
       <div className="staff-meta">
         <span><Mail size={13}/> {member.email}</span>
@@ -188,11 +259,12 @@ export function StaffTab({ data }: { data: DashboardData }) {
         {member.hiredOn ? <span>Joined {fmtDate(member.hiredOn)}</span> : null}
         {member.role !== 'admin' ? <ResendInviteButton userId={member.id}/> : null}
       </div>
-      <div className="credential-list">{(member.credentials ?? []).map(credential => <span key={credential.name + credential.expires} className={`credential-chip tone-${credentialTone(credential)}`}><BadgeCheck size={13}/>{credential.name}<small>exp {fmtDate(credential.expires)}</small></span>)}
+      <div className="credential-list">{(member.credentials ?? []).map(credential => <span key={credential.name + credential.expires} className={`credential-chip tone-${credentialTone(credential)}`}><BadgeCheck size={13}/>{credential.name}{credential.expires ? <small>exp {fmtDate(credential.expires)}</small> : null}{staffFilesOf(data, member.id).some(document => document.credential === credential.name) ? <Paperclip size={12} aria-label="Copy on file"/> : null}</span>)}
       {!member.credentials?.length ? <p className="empty-note">No credentials on file yet.</p> : null}</div>
     </article>)}</section>
 
     {adding ? <StaffModal data={data} onClose={() => setAdding(false)}/> : null}
     {editing ? <StaffModal data={data} member={editing} onClose={() => setEditing(null)}/> : null}
+    <AnimatePresence>{filesMember ? <StaffFilesModal data={data} member={filesMember} onClose={() => setFilesFor(null)}/> : null}</AnimatePresence>
   </>;
 }

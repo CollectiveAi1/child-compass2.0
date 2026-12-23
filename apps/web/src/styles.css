@@ -1025,3 +1025,40 @@ a.button{text-decoration:none}
 .login-plan span{font-size:13px;font-weight:700;color:#2359d1}
 .login-plan small{font-size:12px;color:#7c8ba0}
 @media (max-width:900px){.subscription-grid{grid-template-columns:1fr}.subscription-facts{grid-template-columns:1fr}}
+
+/* Staff files and credential editing */
+.audience-chip.audience-person{background:#ede9fe;color:#6d28d9}
+.credential-edit-row{display:grid;grid-template-columns:minmax(160px,1.4fr) 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:10px}
+.credential-edit-row label{display:grid;gap:6px;font-size:12px;font-weight:700;color:#3d4d63}
+.credential-remove{margin-bottom:4px}
+.staff-file-credentials,.staff-file-list{margin-top:16px;display:grid;gap:8px}
+.staff-file-credentials h3,.staff-file-list h3{font-size:14px;margin:0}
+.staff-file-list>header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.staff-file-row{display:grid;grid-template-columns:minmax(150px,auto) 1fr auto;gap:10px;align-items:center;padding:9px 11px;border:1px solid var(--line);border-radius:12px}
+.staff-file-proof{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+.staff-file-proof small{color:#7c8ba0;font-size:12px}
+.staff-file-proof .link-button{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.file-note{display:block;color:#7c8ba0;font-size:11.5px}
+/* Licensing tabs wrap onto a second line so every section stays in reach */
+.licensing-subnav{flex-wrap:wrap;overflow-x:visible}
+/* Checklist editing */
+.checklist-item{display:flex;align-items:center;gap:8px}
+.checklist-item .check-row{flex:1}
+.checklist-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.checklist-tools input{flex:1;min-width:220px;border:1px solid var(--line);background:#f8fafc;border-radius:11px;padding:9px 12px}
+.checklist-empty{display:grid;gap:10px;justify-items:start;padding:14px;border:1px dashed var(--line);border-radius:13px;margin-bottom:6px}
+.table-empty{padding:16px 4px;color:#7c8ba0;font-size:13px}
+.select-all-link{font-size:12px;margin-left:8px}
+.form-hint-inline{font-size:12px;color:#a16b06;margin-right:auto;align-self:center}
+@media (max-width:720px){.credential-edit-row{grid-template-columns:1fr 1fr}.credential-edit-row label:first-child{grid-column:1/-1}.staff-file-row{grid-template-columns:1fr}}
+/* CACFP */
+.meal-service-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.inline-date{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#3d4d63}
+.inline-date input{border:1px solid var(--line);background:#fff;border-radius:10px;padding:7px 10px}
+.claim-row-button{width:100%;border:0;border-top:1px solid #eef2f7;background:none;text-align:left;cursor:pointer;border-radius:10px;padding:13px 8px;font:inherit;color:inherit}
+.claims-panel .claim-row-button:first-of-type{border-top:0}
+.claim-row-button:hover{background:#f5f8fc}
+.claims-panel>header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.meal-form{flex-wrap:wrap}
+.meal-form .form-error{flex-basis:100%}
+.modal-actions{flex-wrap:wrap}

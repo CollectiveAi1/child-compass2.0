@@ -7,6 +7,21 @@ import { downloadCsv, printReport } from '../../lib/reports';
 import { daysUntil, fmtShortDate, SectionHead, StatCard, todayIso } from './common';
 import { DRILL_CADENCE, drillStatus, drillsReport, INSPECTION_TYPE_LABEL, inspectionsReport, violationsReport } from './licensingReports';
 
+const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
+
+/** Runs a save and keeps its error on screen instead of losing it. */
+function useSaveError() {
+  const [error, setError] = useState('');
+  const attempt = async (work: () => Promise<unknown>, fallback = 'Could not save. Please try again.') => {
+    setError('');
+    try { await work(); return true; } catch (failure) { setError(errorText(failure, fallback)); return false; }
+  };
+  return { error, attempt, clear: () => setError('') };
+}
+
+const ErrorLine = ({ error }: { error: string }) => error ? <p className="form-error" role="alert">{error}</p> : null;
+const EmptyRow = ({ show, children }: { show: boolean; children: string }) => show ? <p className="table-empty">{children}</p> : null;
+
 const pill = (tone: 'good' | 'warn' | 'bad' | 'info', label: string) => <span className={`pill pill-${tone}`}>{label}</span>;
 
 export function InspectionsSection({ data }: { data: DashboardData }) {
@@ -14,6 +29,7 @@ export function InspectionsSection({ data }: { data: DashboardData }) {
   const create = useAddInspection();
   const update = useUpdateInspection();
   const [form, setForm] = useState({ date: todayIso(), type: 'monitoring', inspector: '', status: 'scheduled', findings: '0', notes: '' });
+  const save = useSaveError();
   const report = () => inspectionsReport(data);
   return <>
     <SectionHead title="Inspections" subtitle="Every licensing visit — scheduled, passed, and findings.">
@@ -30,19 +46,20 @@ export function InspectionsSection({ data }: { data: DashboardData }) {
           <td>{INSPECTION_TYPE_LABEL[inspection.type]}</td>
           <td>{inspection.inspector}</td>
           <td><select className={`status-select status-${inspection.status === 'passed' ? 'approved' : inspection.status === 'findings' ? 'waitlist' : inspection.status === 'failed' ? 'declined' : 'inquiry'}`} value={inspection.status} aria-label={`Result for ${fmtShortDate(inspection.date)} inspection`} disabled={update.isPending}
-            onChange={event => update.mutate({ inspectionId: inspection.id, status: event.target.value as InspectionStatus })}>
+            onChange={event => void save.attempt(() => update.mutateAsync({ inspectionId: inspection.id, status: event.target.value as InspectionStatus }))}>
             <option value="scheduled">Scheduled</option><option value="passed">Passed</option><option value="findings">Findings</option><option value="failed">Failed</option>
           </select></td>
           <td>{inspection.findings}</td>
           <td className="note-cell">{inspection.notes || '—'}</td>
         </tr>)}</tbody>
       </table></div>
+      <EmptyRow show={!data.inspections.length}>No inspections on record yet. Use Log inspection to add a past visit or schedule the next one.</EmptyRow>
+      {!adding ? <ErrorLine error={save.error}/> : null}
     </article>
     {adding ? <Modal title="Log an inspection" eyebrow="Licensing visits" onClose={() => setAdding(false)}>
       <form className="stacked-form" onSubmit={async event => {
         event.preventDefault();
-        await create.mutateAsync({ ...form, type: form.type as 'annual', status: form.status as InspectionStatus, findings: Number(form.findings) || 0 });
-        setAdding(false);
+        if (await save.attempt(() => create.mutateAsync({ ...form, type: form.type as 'annual', status: form.status as InspectionStatus, findings: Number(form.findings) || 0 }))) setAdding(false);
       }}>
         <div className="form-row">
           <label>Date<input type="date" required value={form.date} onChange={event => setForm({ ...form, date: event.target.value })}/></label>
@@ -54,6 +71,7 @@ export function InspectionsSection({ data }: { data: DashboardData }) {
           <label>Findings<input type="number" min={0} value={form.findings} onChange={event => setForm({ ...form, findings: event.target.value })}/></label>
         </div>
         <label>Notes<textarea rows={3} maxLength={500} value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })}/></label>
+        <ErrorLine error={save.error}/>
         <div className="modal-actions"><Button type="button" className="button-ghost" onClick={() => setAdding(false)}>Cancel</Button><Button className="button-primary" disabled={create.isPending}>{create.isPending ? 'Saving…' : 'Log inspection'}</Button></div>
       </form>
     </Modal> : null}
@@ -67,6 +85,7 @@ export function ComplaintsSection({ data }: { data: DashboardData }) {
   const create = useAddComplaint();
   const update = useUpdateComplaint();
   const [form, setForm] = useState({ receivedOn: todayIso(), source: 'parent', summary: '' });
+  const save = useSaveError();
   const open = data.complaints.filter(complaint => complaint.status === 'open' || complaint.status === 'investigating');
   return <>
     <SectionHead title="Complaints" subtitle="Track every concern from receipt to documented resolution.">
@@ -87,26 +106,30 @@ export function ComplaintsSection({ data }: { data: DashboardData }) {
           <td className="capitalize">{complaint.source}</td>
           <td className="note-cell">{complaint.summary}</td>
           <td><select className={`status-select status-${complaint.status === 'resolved' ? 'approved' : complaint.status === 'investigating' ? 'waitlist' : complaint.status === 'unfounded' ? 'declined' : 'inquiry'}`} value={complaint.status} aria-label="Complaint status" disabled={update.isPending}
-            onChange={event => { const status = event.target.value as ComplaintStatus; if (status === 'resolved') { setResolving(complaint.id); setResolution(complaint.resolution); } else update.mutate({ complaintId: complaint.id, status }); }}>
+            onChange={event => { const status = event.target.value as ComplaintStatus; if (status === 'resolved') { setResolving(complaint.id); setResolution(complaint.resolution); } else void save.attempt(() => update.mutateAsync({ complaintId: complaint.id, status })); }}>
             <option value="open">Open</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="unfounded">Unfounded</option>
           </select></td>
           <td className="note-cell">{complaint.resolution || '—'}</td>
         </tr>)}</tbody>
       </table></div>
+      <EmptyRow show={!data.complaints.length}>No complaints on record. Use Record complaint when a concern comes in.</EmptyRow>
+      {!adding && !resolving ? <ErrorLine error={save.error}/> : null}
     </article>
     {adding ? <Modal title="Record a complaint" eyebrow="Complaint intake" onClose={() => setAdding(false)}>
-      <form className="stacked-form" onSubmit={async event => { event.preventDefault(); await create.mutateAsync(form); setAdding(false); }}>
+      <form className="stacked-form" onSubmit={async event => { event.preventDefault(); if (await save.attempt(() => create.mutateAsync(form))) setAdding(false); }}>
         <div className="form-row">
           <label>Received<input type="date" required value={form.receivedOn} onChange={event => setForm({ ...form, receivedOn: event.target.value })}/></label>
           <label>Source<select value={form.source} onChange={event => setForm({ ...form, source: event.target.value })}><option value="parent">Parent</option><option value="staff">Staff</option><option value="anonymous">Anonymous</option><option value="state">State agency</option></select></label>
         </div>
         <label>Summary<textarea required rows={3} maxLength={500} value={form.summary} onChange={event => setForm({ ...form, summary: event.target.value })} placeholder="What was reported"/></label>
+        <ErrorLine error={save.error}/>
         <div className="modal-actions"><Button type="button" className="button-ghost" onClick={() => setAdding(false)}>Cancel</Button><Button className="button-primary" disabled={create.isPending || !form.summary}>{create.isPending ? 'Saving…' : 'Record complaint'}</Button></div>
       </form>
     </Modal> : null}
     {resolving ? <Modal title="Resolve complaint" eyebrow="Document the outcome" onClose={() => setResolving(null)}>
-      <form className="stacked-form" onSubmit={async event => { event.preventDefault(); await update.mutateAsync({ complaintId: resolving, status: 'resolved', resolution }); setResolving(null); }}>
+      <form className="stacked-form" onSubmit={async event => { event.preventDefault(); if (await save.attempt(() => update.mutateAsync({ complaintId: resolving, status: 'resolved', resolution }))) setResolving(null); }}>
         <label>What was done to resolve it?<textarea required rows={4} maxLength={500} value={resolution} onChange={event => setResolution(event.target.value)}/></label>
+        <ErrorLine error={save.error}/>
         <div className="modal-actions"><Button type="button" className="button-ghost" onClick={() => setResolving(null)}>Cancel</Button><Button className="button-teal" disabled={update.isPending || !resolution}>{update.isPending ? 'Saving…' : 'Mark resolved'}</Button></div>
       </form>
     </Modal> : null}
@@ -118,6 +141,7 @@ export function ViolationsSection({ data }: { data: DashboardData }) {
   const create = useAddViolation();
   const update = useUpdateViolation();
   const [form, setForm] = useState({ code: '', description: '', severity: 'low', citedOn: todayIso(), inspectionId: '' });
+  const save = useSaveError();
   const report = () => violationsReport(data);
   return <>
     <SectionHead title="Violations" subtitle="Citations from licensing visits and their current standing.">
@@ -135,17 +159,18 @@ export function ViolationsSection({ data }: { data: DashboardData }) {
           <td>{pill(violation.severity === 'serious' ? 'bad' : violation.severity === 'moderate' ? 'warn' : 'info', violation.severity)}</td>
           <td>{fmtShortDate(violation.citedOn)}</td>
           <td><select className={`status-select status-${violation.status === 'verified' ? 'enrolled' : violation.status === 'corrected' ? 'approved' : 'waitlist'}`} value={violation.status} aria-label={`Status for ${violation.code}`} disabled={update.isPending}
-            onChange={event => update.mutate({ violationId: violation.id, status: event.target.value as ViolationStatus })}>
+            onChange={event => void save.attempt(() => update.mutateAsync({ violationId: violation.id, status: event.target.value as ViolationStatus }))}>
             <option value="open">Open</option><option value="corrected">Corrected</option><option value="verified">Verified</option>
           </select></td>
         </tr>)}</tbody>
       </table></div>
+      <EmptyRow show={!data.violations.length}>No citations on record. Use Record violation if a visit finds one.</EmptyRow>
+      {!adding ? <ErrorLine error={save.error}/> : null}
     </article>
     {adding ? <Modal title="Record a violation" eyebrow="Citation" onClose={() => setAdding(false)}>
       <form className="stacked-form" onSubmit={async event => {
         event.preventDefault();
-        await create.mutateAsync({ code: form.code, description: form.description, severity: form.severity as 'low', citedOn: form.citedOn, inspectionId: form.inspectionId || undefined });
-        setAdding(false);
+        if (await save.attempt(() => create.mutateAsync({ code: form.code, description: form.description, severity: form.severity as 'low', citedOn: form.citedOn, inspectionId: form.inspectionId || undefined }))) setAdding(false);
       }}>
         <div className="form-row">
           <label>Rule code<input required maxLength={40} value={form.code} onChange={event => setForm({ ...form, code: event.target.value })} placeholder="5101:2-12-15"/></label>
@@ -156,6 +181,7 @@ export function ViolationsSection({ data }: { data: DashboardData }) {
           <label>From inspection (optional)<select value={form.inspectionId} onChange={event => setForm({ ...form, inspectionId: event.target.value })}><option value="">Not linked</option>{data.inspections.map(inspection => <option key={inspection.id} value={inspection.id}>{fmtShortDate(inspection.date)} — {INSPECTION_TYPE_LABEL[inspection.type]}</option>)}</select></label>
         </div>
         <label>Description<textarea required rows={3} maxLength={400} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })}/></label>
+        <ErrorLine error={save.error}/>
         <div className="modal-actions"><Button type="button" className="button-ghost" onClick={() => setAdding(false)}>Cancel</Button><Button className="button-primary" disabled={create.isPending || !form.code || !form.description}>{create.isPending ? 'Saving…' : 'Record violation'}</Button></div>
       </form>
     </Modal> : null}
@@ -167,6 +193,7 @@ export function ActionsSection({ data }: { data: DashboardData }) {
   const create = useAddCorrectiveAction();
   const update = useUpdateCorrectiveAction();
   const [form, setForm] = useState({ violationId: '', description: '', assignedTo: '', dueDate: todayIso() });
+  const save = useSaveError();
   return <>
     <SectionHead title="Corrective Actions" subtitle="Every fix, owned and dated, until the state verifies it.">
       <Button className="button-primary" onClick={() => setAdding(true)}><FilePlus2 size={16}/> Add action</Button>
@@ -184,18 +211,19 @@ export function ActionsSection({ data }: { data: DashboardData }) {
             <td>{action.assignedTo}</td>
             <td>{overdue ? pill('bad', `overdue · ${fmtShortDate(action.dueDate)}`) : fmtShortDate(action.dueDate)}</td>
             <td><select className={`status-select status-${action.status === 'verified' ? 'enrolled' : action.status === 'completed' ? 'approved' : action.status === 'in_progress' ? 'waitlist' : 'inquiry'}`} value={action.status} aria-label="Action status" disabled={update.isPending}
-              onChange={event => update.mutate({ actionId: action.id, status: event.target.value as CorrectiveActionStatus })}>
+              onChange={event => void save.attempt(() => update.mutateAsync({ actionId: action.id, status: event.target.value as CorrectiveActionStatus }))}>
               <option value="open">Open</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="verified">Verified</option>
             </select></td>
           </tr>;
         })}</tbody>
       </table></div>
+      <EmptyRow show={!data.correctiveActions.length}>No corrective actions yet. Use Add action to plan a fix and give it an owner and a due date.</EmptyRow>
+      {!adding ? <ErrorLine error={save.error}/> : null}
     </article>
     {adding ? <Modal title="Add a corrective action" eyebrow="Fix it, prove it" onClose={() => setAdding(false)}>
       <form className="stacked-form" onSubmit={async event => {
         event.preventDefault();
-        await create.mutateAsync({ violationId: form.violationId || undefined, description: form.description, assignedTo: form.assignedTo, dueDate: form.dueDate });
-        setAdding(false);
+        if (await save.attempt(() => create.mutateAsync({ violationId: form.violationId || undefined, description: form.description, assignedTo: form.assignedTo, dueDate: form.dueDate }))) setAdding(false);
       }}>
         <label>What needs to happen?<textarea required rows={3} maxLength={400} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })}/></label>
         <div className="form-row">
@@ -203,6 +231,7 @@ export function ActionsSection({ data }: { data: DashboardData }) {
           <label>Due date<input type="date" required value={form.dueDate} onChange={event => setForm({ ...form, dueDate: event.target.value })}/></label>
         </div>
         <label>Linked violation (optional)<select value={form.violationId} onChange={event => setForm({ ...form, violationId: event.target.value })}><option value="">Not linked</option>{data.violations.map(violation => <option key={violation.id} value={violation.id}>{violation.code} — {violation.description.slice(0, 60)}</option>)}</select></label>
+        <ErrorLine error={save.error}/>
         <div className="modal-actions"><Button type="button" className="button-ghost" onClick={() => setAdding(false)}>Cancel</Button><Button className="button-primary" disabled={create.isPending || !form.description || !form.assignedTo}>{create.isPending ? 'Saving…' : 'Add action'}</Button></div>
       </form>
     </Modal> : null}
@@ -212,7 +241,8 @@ export function ActionsSection({ data }: { data: DashboardData }) {
 export function DrillsSection({ data }: { data: DashboardData }) {
   const [adding, setAdding] = useState(false);
   const create = useAddDrill();
-  const [form, setForm] = useState({ type: 'fire', date: todayIso(), timeOfDay: '10:00 AM', durationMinutes: '5', participants: '18', notes: '' });
+  const [form, setForm] = useState({ type: 'fire', date: todayIso(), timeOfDay: '10:00 AM', durationMinutes: '5', participants: String(data.children.length || 1), notes: '' });
+  const save = useSaveError();
   const report = () => drillsReport(data);
   return <>
     <SectionHead title="Emergency Drills" subtitle="Fire monthly, tornado & lockdown quarterly, evacuation twice a year.">
@@ -240,12 +270,12 @@ export function DrillsSection({ data }: { data: DashboardData }) {
           <td className="note-cell">{drill.notes ?? '—'}</td>
         </tr>)}</tbody>
       </table></div>
+      <EmptyRow show={!data.drills.length}>No drills logged yet. Use Log drill after each fire, tornado, lockdown or evacuation drill.</EmptyRow>
     </article>
     {adding ? <Modal title="Log an emergency drill" eyebrow="Practice makes prepared" onClose={() => setAdding(false)}>
       <form className="stacked-form" onSubmit={async event => {
         event.preventDefault();
-        await create.mutateAsync({ type: form.type as 'fire', date: form.date, timeOfDay: form.timeOfDay, durationMinutes: Number(form.durationMinutes) || 1, participants: Number(form.participants) || 0, notes: form.notes || undefined });
-        setAdding(false);
+        if (await save.attempt(() => create.mutateAsync({ type: form.type as 'fire', date: form.date, timeOfDay: form.timeOfDay, durationMinutes: Number(form.durationMinutes) || 1, participants: Number(form.participants) || 0, notes: form.notes || undefined }))) setAdding(false);
       }}>
         <div className="form-row">
           <label>Drill type<select value={form.type} onChange={event => setForm({ ...form, type: event.target.value })}>{Object.entries(DRILL_CADENCE).map(([value, cadence]) => <option key={value} value={value}>{cadence.label}</option>)}</select></label>
@@ -257,6 +287,7 @@ export function DrillsSection({ data }: { data: DashboardData }) {
           <label>Participants<input type="number" min={0} value={form.participants} onChange={event => setForm({ ...form, participants: event.target.value })}/></label>
         </div>
         <label>Notes (optional)<input maxLength={300} value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} placeholder="Anything to improve next time"/></label>
+        <ErrorLine error={save.error}/>
         <div className="modal-actions"><Button type="button" className="button-ghost" onClick={() => setAdding(false)}>Cancel</Button><Button className="button-teal" disabled={create.isPending}>{create.isPending ? 'Saving…' : 'Log drill'}</Button></div>
       </form>
     </Modal> : null}

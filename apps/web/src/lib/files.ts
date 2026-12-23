@@ -6,10 +6,10 @@ import { formatBytes, readFileAsDataUrl, triggerDownload } from './reports';
 /** Before the server reports its file storage, files are kept inline up to 3 MB. */
 export const INLINE_STORAGE: FileStorageInfo = { mode: 'inline', maxBytes: 3 * 1024 * 1024 };
 
-export interface FileSharing { audience: FileAudience; classroomId?: string; childId?: string; note?: string }
+export interface FileSharing { audience: FileAudience; classroomId?: string; childId?: string; staffId?: string; credential?: string; note?: string }
 export interface FileDetails extends FileSharing { name: string; category: DocumentCategory }
 
-export const categoryLabel = (category: string) => category[0]!.toUpperCase() + category.slice(1);
+export const categoryLabel = (category: string) => category === 'personnel' ? 'Staff records' : category[0]!.toUpperCase() + category.slice(1);
 
 /** Who can choose each audience, in the order the picker shows them. */
 export function audienceChoices(role: Role): { value: FileAudience; label: string }[] {
@@ -18,6 +18,7 @@ export function audienceChoices(role: Role): { value: FileAudience; label: strin
     { value: 'admins', label: 'Directors only' },
     { value: 'classroom', label: 'One classroom (teachers and families)' },
     { value: 'family', label: 'One family' },
+    { value: 'person', label: 'One staff member (their own staff file)' },
     { value: 'everyone', label: 'Everyone at the center' },
   ];
   if (role === 'teacher') return [
@@ -25,14 +26,19 @@ export function audienceChoices(role: Role): { value: FileAudience; label: strin
     { value: 'admins', label: 'Directors only' },
     { value: 'classroom', label: 'My classroom (teachers and families)' },
     { value: 'family', label: 'One family in my classroom' },
+    { value: 'person', label: 'My own staff file (me and directors)' },
   ];
   return [];
 }
 
 /** A short "shared with" line for a file. */
-export function sharedWith(document: CenterDocument, data: Pick<DashboardData, 'classrooms' | 'children'>): string {
+export function sharedWith(document: CenterDocument, data: Pick<DashboardData, 'classrooms' | 'children'> & { staff?: DashboardData['staff'] }): string {
   const audience = fileAudienceOf(document);
   if (audience === 'admins') return 'Directors only';
+  if (audience === 'person') {
+    const member = data.staff?.find(item => item.id === document.staffId);
+    return member ? `${member.name}’s staff file` : 'One staff member';
+  }
   if (audience === 'staff') return 'All staff';
   if (audience === 'everyone') return 'Everyone';
   if (audience === 'classroom') {

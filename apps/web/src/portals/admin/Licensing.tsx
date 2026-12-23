@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { AlertTriangle, CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Download, Eye, FileBarChart2, FileHeart, FileText, Flame, GraduationCap, HeartPulse, LayoutDashboard, MessagesSquare, Printer, ScrollText, ShieldAlert, ShieldCheck, Siren, Trash2, Users, Wrench } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Download, Eye, FileBarChart2, FileHeart, FileText, Flame, GraduationCap, HeartPulse, LayoutDashboard, ListPlus, MessagesSquare, Plus, Printer, ScrollText, ShieldAlert, ShieldCheck, Siren, Trash2, Users, Wrench } from 'lucide-react';
 import type { AdvancedReportId, ComplianceCheck, DashboardData } from '@compass/shared';
+import { STANDARD_CHECKLISTS } from '@compass/shared';
 import { Button, IconButton } from '../../components/ui';
-import { useDeleteEvent, useUpdateComplianceCheck } from '../../hooks/useCompass';
+import { useAddComplianceCheck, useAddStandardChecklist, useDeleteComplianceCheck, useDeleteEvent, useUpdateComplianceCheck } from '../../hooks/useCompass';
 import { downloadCsv, printReport, type ReportTable } from '../../lib/reports';
 import { daysUntil, fmtShortDate, presentCountOn, roomName, SectionHead, StatCard, todayIso } from './common';
 import { childComplianceRows, DRILL_CADENCE, drillsReport, drillStatus, INSPECTION_TYPE_LABEL, inspectionsReport, staffComplianceRows, violationsReport } from './licensingReports';
@@ -40,18 +41,43 @@ function complianceScore(data: DashboardData): number {
   return Math.max(40, 100 - openViolations * 8 - overdueActions * 6 - staffIssues * 5 - childIssues * 3 - overdueDrills * 6 - checksNeedingAction * 2);
 }
 
+const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
+
 function Checklist({ data, category, title, subtitle }: { data: DashboardData; category: ComplianceCheck['category']; title: string; subtitle: string }) {
   const update = useUpdateComplianceCheck();
+  const add = useAddComplianceCheck();
+  const loadStandard = useAddStandardChecklist();
+  const remove = useDeleteComplianceCheck();
+  const [newItem, setNewItem] = useState('');
+  const [error, setError] = useState('');
   const items = data.complianceChecks.filter(check => check.category === category);
   const next: Record<ComplianceCheck['status'], ComplianceCheck['status']> = { compliant: 'action_needed', action_needed: 'pending', pending: 'compliant' };
+  const missingStandard = STANDARD_CHECKLISTS[category].filter(item => !items.some(check => check.item.toLowerCase() === item.toLowerCase())).length;
+  const run = async (work: () => Promise<unknown>, fallback: string) => {
+    setError('');
+    try { await work(); } catch (failure) { setError(errorText(failure, fallback)); }
+  };
   return <article className="panel table-panel">
     <header><div><h2>{title}</h2><p>{subtitle}</p></div><span className="muted-count">{items.filter(item => item.status === 'compliant').length} / {items.length} compliant</span></header>
-    <div className="checklist">{items.map(check => <button key={check.id} className={`check-row status-${check.status}`} disabled={update.isPending} onClick={() => update.mutate({ checkId: check.id, status: next[check.status] })} title="Click to cycle status">
-      <span className="check-mark">{check.status === 'compliant' ? <CheckCircle2 size={18}/> : check.status === 'action_needed' ? <AlertTriangle size={18}/> : <ClipboardCheck size={18}/>}</span>
-      <span className="check-copy"><b>{check.item}</b><small>Last checked {fmtShortDate(check.lastChecked)}</small></span>
-      {pill(check.status === 'compliant' ? 'good' : check.status === 'action_needed' ? 'bad' : 'warn', check.status.replace('_', ' '))}
-    </button>)}</div>
-    <p className="empty-note">Click any item to cycle its status — the check date updates automatically.</p>
+    {!items.length ? <div className="checklist-empty">
+      <p className="empty-note">This checklist is empty. Start with the {STANDARD_CHECKLISTS[category].length} standard items, or add your own below.</p>
+      <Button className="button-primary button-compact" disabled={loadStandard.isPending} onClick={() => void run(() => loadStandard.mutateAsync({ category }), 'Could not add the standard checklist.')}><ListPlus size={15}/> {loadStandard.isPending ? 'Adding…' : 'Add the standard checklist'}</Button>
+    </div> : null}
+    <div className="checklist">{items.map(check => <div className="checklist-item" key={check.id}>
+      <button type="button" className={`check-row status-${check.status}`} disabled={update.isPending} onClick={() => void run(() => update.mutateAsync({ checkId: check.id, status: next[check.status] }), 'Could not update this item.')} title="Click to change its status">
+        <span className="check-mark">{check.status === 'compliant' ? <CheckCircle2 size={18}/> : check.status === 'action_needed' ? <AlertTriangle size={18}/> : <ClipboardCheck size={18}/>}</span>
+        <span className="check-copy"><b>{check.item}</b><small>{check.lastChecked ? `Last checked ${fmtShortDate(check.lastChecked)}` : 'Not checked yet'}</small></span>
+        {pill(check.status === 'compliant' ? 'good' : check.status === 'action_needed' ? 'bad' : 'warn', check.status === 'pending' ? 'to check' : check.status.replace('_', ' '))}
+      </button>
+      <IconButton label={`Remove ${check.item}`} disabled={remove.isPending} onClick={() => { if (window.confirm(`Remove “${check.item}” from this checklist?`)) void run(() => remove.mutateAsync({ checkId: check.id }), 'Could not remove this item.'); }}><Trash2 size={15}/></IconButton>
+    </div>)}</div>
+    {error ? <p className="form-error" role="alert">{error}</p> : null}
+    <form className="checklist-tools" onSubmit={event => { event.preventDefault(); const item = newItem.trim(); if (!item) return; void run(async () => { await add.mutateAsync({ category, item }); setNewItem(''); }, 'Could not add this item.'); }}>
+      <input aria-label={`New ${title.toLowerCase()} item`} maxLength={160} value={newItem} onChange={event => setNewItem(event.target.value)} placeholder="Add your own item, e.g. Sign-in sheets kept for 1 year"/>
+      <Button className="button-soft button-compact" disabled={!newItem.trim() || add.isPending}><Plus size={15}/> Add item</Button>
+      {items.length && missingStandard ? <Button type="button" className="button-ghost button-compact" disabled={loadStandard.isPending} onClick={() => void run(() => loadStandard.mutateAsync({ category }), 'Could not add the standard items.')}><ListPlus size={15}/> Add {missingStandard} standard item{missingStandard === 1 ? '' : 's'}</Button> : null}
+    </form>
+    {items.length ? <p className="empty-note">Click an item to move it from to check, to compliant, to action needed. The check date updates by itself.</p> : null}
   </article>;
 }
 
@@ -162,7 +188,7 @@ export function LicensingTab({ data, onUpgrade }: { data: DashboardData; onUpgra
   ];
 
   return <>
-    <SectionHead title="Licensing Compliance" subtitle={`License ${data.center.license} · Everything your licensing specialist will ask for, in one place.`}>
+    <SectionHead title="Licensing Compliance" subtitle={`${data.center.license ? `License ${data.center.license}` : 'No license number yet (add it in Settings)'} · Everything your licensing specialist will ask for, in one place.`}>
       <AdvancedReportActions reportId="licensing-readiness" data={data} onPreview={setPreview} onUpgrade={onUpgrade} compact={false}/>
     </SectionHead>
 
@@ -205,6 +231,7 @@ export function LicensingTab({ data, onUpgrade }: { data: DashboardData; onUpgra
             <td>{fmtShortDate(inspection.date)}</td><td>{inspection.inspector}</td><td className="capitalize">{inspection.status}</td><td className="note-cell">{inspection.notes || '—'}</td>
           </tr>)}</tbody>
         </table></div>
+        {!data.inspections.some(inspection => inspection.type === 'monitoring' || inspection.type === 'follow_up') ? <p className="table-empty">No monitoring or follow-up visits logged yet. Log them under Inspections and they show here.</p> : null}
       </article>
     </> : null}
 
@@ -269,7 +296,8 @@ export function LicensingTab({ data, onUpgrade }: { data: DashboardData; onUpgra
             </tr>;
           })}</tbody>
         </table></div>
-        <p className="empty-note">Ratios update live with attendance check-ins. Licensed limits come from center settings.</p>
+        {!data.classrooms.length ? <p className="table-empty">No classrooms yet. Add them under Billing &amp; Payments and their ratios show here.</p> : null}
+        <p className="empty-note">Ratios update live with attendance check-ins. Licensed limits come from each classroom’s ratio limit (Billing &amp; Payments, Edit rates).</p>
       </article>
     </> : null}
 

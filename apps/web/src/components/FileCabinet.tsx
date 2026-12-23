@@ -20,23 +20,32 @@ function canManage(user: { id: string; name: string; role: string }, document: C
 }
 
 // Upload a new file, or change an existing file's name, category and who can see it.
-function FileForm({ data, categories, defaultCategory, defaultAudience, document, onClose }: {
-  data: DashboardData; categories: DocumentCategory[]; defaultCategory: DocumentCategory; defaultAudience: FileAudience; document?: CenterDocument; onClose: () => void;
+export function FileForm({ data, categories, defaultCategory, defaultAudience, document, staffFile, onClose }: {
+  data: DashboardData; categories: DocumentCategory[]; defaultCategory: DocumentCategory; defaultAudience: FileAudience; document?: CenterDocument;
+  /** Upload straight into one staff member's own file, optionally for one of their credentials. */
+  staffFile?: { staffId: string; credential?: string };
+  onClose: () => void;
 }) {
   const user = useSession(state => state.user)!;
   const token = useSession(state => state.token)!;
   const upload = useUploadDocument();
   const update = useUpdateDocument();
-  const choices = audienceChoices(user.role);
+  const choices = staffFile ? [{ value: 'person' as const, label: 'Their staff file (them and directors)' }] : audienceChoices(user.role);
+  const team = data.staff ?? [];
+  const staffChoices = user.role === 'admin' ? team : team.filter(member => member.id === user.id);
   const [file, setFile] = useState<File | null>(null);
   const [form, setForm] = useState<FileDetails>(() => ({
     name: document?.name ?? '',
     category: document?.category ?? defaultCategory,
-    audience: document ? fileAudienceOf(document) : defaultAudience,
+    audience: staffFile ? 'person' : document ? fileAudienceOf(document) : defaultAudience,
     classroomId: document?.classroomId ?? data.classrooms[0]?.id,
     childId: document?.childId ?? data.children[0]?.id,
+    staffId: staffFile?.staffId ?? document?.staffId ?? (user.role === 'admin' ? team[0]?.id : user.id),
+    credential: staffFile?.credential ?? document?.credential ?? '',
     note: document?.note ?? '',
   }));
+  const staffMember = team.find(member => member.id === form.staffId);
+  const credentialNames = [...new Set((staffMember?.credentials ?? []).map(credential => credential.name).filter(Boolean))];
   const [error, setError] = useState('');
   const storage = data.fileStorage ?? INLINE_STORAGE;
   const busy = upload.isPending || update.isPending;
@@ -50,6 +59,7 @@ function FileForm({ data, categories, defaultCategory, defaultAudience, document
       audience: audienceAllowed,
       ...(audienceAllowed === 'classroom' ? { classroomId: form.classroomId } : {}),
       ...(audienceAllowed === 'family' ? { childId: form.childId } : {}),
+      ...(audienceAllowed === 'person' ? { staffId: form.staffId, ...(form.credential ? { credential: form.credential } : {}) } : {}),
       note: form.note?.trim() ?? '',
     };
     try {
@@ -72,9 +82,11 @@ function FileForm({ data, categories, defaultCategory, defaultAudience, document
       <label>Name<input required={!!document} maxLength={120} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="Shown to everyone who can see the file"/></label>
       <div className="form-row">
         <label>Category<select value={form.category} onChange={event => setForm({ ...form, category: event.target.value as DocumentCategory })}>{categories.map(category => <option key={category} value={category}>{categoryLabel(category)}</option>)}</select></label>
-        <label>Who can see it<select value={audienceAllowed} onChange={event => setForm({ ...form, audience: event.target.value as FileAudience })}>{choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
+        <label>Who can see it<select value={audienceAllowed} disabled={!!staffFile} onChange={event => setForm({ ...form, audience: event.target.value as FileAudience })}>{choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
       </div>
       {audienceAllowed === 'classroom' ? <label>Classroom<select required value={form.classroomId ?? ''} onChange={event => setForm({ ...form, classroomId: event.target.value })}>{data.classrooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}</select></label> : null}
+      {audienceAllowed === 'person' && !staffFile && staffChoices.length > 1 ? <label>Staff member<select required value={form.staffId ?? ''} onChange={event => setForm({ ...form, staffId: event.target.value, credential: '' })}>{staffChoices.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label> : null}
+      {audienceAllowed === 'person' && credentialNames.length ? <label>For a credential (optional)<select value={form.credential ?? ''} onChange={event => setForm({ ...form, credential: event.target.value })}><option value="">Not for a credential</option>{credentialNames.map(name => <option key={name} value={name}>{name}</option>)}</select></label> : null}
       {audienceAllowed === 'family' ? <label>Family of<select required value={form.childId ?? ''} onChange={event => setForm({ ...form, childId: event.target.value })}>{data.children.map(child => <option key={child.id} value={child.id}>{child.firstName} {child.lastName}</option>)}</select></label> : null}
       <label>Note (optional)<input maxLength={300} value={form.note ?? ''} onChange={event => setForm({ ...form, note: event.target.value })} placeholder="Please sign and return by Friday"/></label>
       {error ? <p className="form-error">{error}</p> : null}
@@ -129,7 +141,7 @@ export function FileCabinet({ data, categories = DOCUMENT_CATEGORIES, defaultCat
         <thead><tr><th>File</th><th>Category</th><th>Shared with</th><th>Size</th><th>Uploaded by</th><th>Date</th><th>Actions</th></tr></thead>
         <tbody>{documents.map(document => { const manage = canManage(user, document); return <tr key={document.id}>
           <td><span className="cell-person"><span className="doc-icon"><FileText size={16}/></span><span><b>{document.name}</b>{document.note ? <small className="file-note">{document.note}</small> : null}</span></span></td>
-          <td className="capitalize">{document.category}</td>
+          <td>{categoryLabel(document.category)}</td>
           <td><span className={`audience-chip audience-${fileAudienceOf(document)}`}>{sharedWith(document, data)}</span></td>
           <td>{formatBytes(document.size)}</td>
           <td>{document.uploadedBy}</td>

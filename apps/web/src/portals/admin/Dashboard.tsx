@@ -9,6 +9,7 @@ import { firstName } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { momentPhoto } from '../../assets/momentPhoto';
 import { attendanceWeek, daysUntil, fmtShortDate, fmtTime, roomName, StatCard, todayIso } from './common';
+import { cacfpRenewal } from './Cacfp';
 
 export type QuickAction = 'add-child' | 'take-attendance' | 'send-message' | 'record-payment' | 'add-activity' | 'view-reports' | 'view-activities' | 'view-curriculum' | 'view-cacfp' | 'view-staff';
 
@@ -59,7 +60,7 @@ export function DashboardTab({ data, onAction }: { data: DashboardData; onAction
   const recentActivities = data.activities.slice(0, 4);
   const currentClaim = data.cacfpClaims.find(claim => claim.status === 'draft');
   const lastClaim = data.cacfpClaims.find(claim => claim.status === 'approved' || claim.status === 'paid');
-  const renewalDate = data.events.find(event => event.title.toLowerCase().includes('renewal'))?.date ?? `${new Date().getFullYear()}-08-15`;
+  const renewalDate = cacfpRenewal(data);
 
   const quickActions: { action: QuickAction; label: string; icon: typeof UserPlus; tone: string }[] = [
     { action: 'add-child', label: 'Add Child', icon: UserPlus, tone: 'blue' },
@@ -111,9 +112,9 @@ export function DashboardTab({ data, onAction }: { data: DashboardData; onAction
         <header><h2><UtensilsCrossed size={18} className="head-icon"/> CACFP (Child and Adult Food Program)</h2><button className="link-button" onClick={() => onAction('view-cacfp')}>View CACFP Dashboard</button></header>
         <div className="cacfp-mini-grid">
           <div className="cacfp-mini"><p>Meals Served Today</p><span className="cacfp-icon teal"><UtensilsCrossed/></span><h3>{mealsToday}</h3><small>Children: {data.meals.filter(r => r.date === todayIso()).reduce((s, r) => s + r.childCount, 0)} · Adults: {data.meals.filter(r => r.date === todayIso()).reduce((s, r) => s + r.adultCount, 0)}</small><button className="link-button" onClick={() => onAction('view-cacfp')}>View Meal Count</button></div>
-          <div className="cacfp-mini"><p>Claim Month</p><span className="cacfp-icon blue"><Calendar/></span><h3>{currentClaim ? new Date(`${currentClaim.month}-15T12:00:00`).toLocaleDateString([], { month: 'long', year: 'numeric' }) : '—'}</h3><small>Days Submitted {currentClaim ? `${currentClaim.daysSubmitted} / ${currentClaim.daysInMonth}` : '—'}</small><button className="link-button" onClick={() => onAction('view-cacfp')}>Continue Claim</button></div>
+          <div className="cacfp-mini"><p>Claim Month</p><span className="cacfp-icon blue"><Calendar/></span><h3>{currentClaim ? new Date(`${currentClaim.month}-15T12:00:00`).toLocaleDateString([], { month: 'long', year: 'numeric' }) : '—'}</h3><small>Days Submitted {currentClaim ? `${currentClaim.daysSubmitted} / ${currentClaim.daysInMonth}` : '—'}</small><button className="link-button" onClick={() => onAction('view-cacfp')}>{currentClaim ? 'Continue Claim' : 'Start a Claim'}</button></div>
           <div className="cacfp-mini"><p>Last Claim</p><span className="cacfp-icon green"><CheckCircle2/></span><h3>{lastClaim ? new Date(`${lastClaim.month}-15T12:00:00`).toLocaleDateString([], { month: 'long', year: 'numeric' }) : '—'}</h3><small className="status-approved">Status: {lastClaim?.status ?? '—'}</small><small>{lastClaim ? formatMoney(lastClaim.amount) : ''}</small><button className="link-button" onClick={() => onAction('view-cacfp')}>View Claims History</button></div>
-          <div className="cacfp-mini"><p>Renewal Due</p><span className="cacfp-icon amber"><RefreshCw/></span><h3>{fmtShortDate(renewalDate)}, {renewalDate.slice(0, 4)}</h3><small>Days Remaining {Math.max(daysUntil(renewalDate), 0)}</small><button className="link-button" onClick={() => onAction('view-cacfp')}>Manage Renewal</button></div>
+          <div className="cacfp-mini"><p>Renewal Due</p><span className="cacfp-icon amber"><RefreshCw/></span><h3>{renewalDate ? `${fmtShortDate(renewalDate)}, ${renewalDate.slice(0, 4)}` : 'Not set'}</h3><small>{renewalDate ? (daysUntil(renewalDate) < 0 ? `${Math.abs(daysUntil(renewalDate))} days past` : `Days Remaining ${daysUntil(renewalDate)}`) : 'Add the date from your renewal notice'}</small><button className="link-button" onClick={() => onAction('view-cacfp')}>{renewalDate ? 'Manage Renewal' : 'Set Renewal Date'}</button></div>
         </div>
         <footer className="cacfp-next"><p><b>Next Steps:</b> Continue entering meal counts for today to keep your claim up to date.</p><Button className="button-teal" onClick={() => onAction('view-cacfp')}>Go to CACFP</Button></footer>
       </article>

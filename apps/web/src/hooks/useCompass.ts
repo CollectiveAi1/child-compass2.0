@@ -120,7 +120,7 @@ export const useUpdateDocument = () => useCompassMutation<{ documentId: string; 
 export const useDeleteDocument = () => useCompassMutation<{ documentId: string }>(v => `/documents/${v.documentId}`, 'DELETE', () => ({}));
 export const useCreateInvoice = () => useCompassMutation<{ childId: string; amount: number; dueDate: string; description: string }>(() => '/invoices', 'POST', v => v);
 export const useRecordPayment = () => useCompassMutation<{ invoiceId: string; method: string; reference?: string; amount?: number }>(v => `/invoices/${v.invoiceId}/record-payment`, 'POST', ({ invoiceId: _id, ...rest }) => rest);
-export const useUpdateCenter = () => useCompassMutation<{ name?: string; address?: string; phone?: string; license?: string; capacity?: number; autoWeeklyBilling?: boolean }>(() => '/center', 'PATCH', v => v);
+export const useUpdateCenter = () => useCompassMutation<{ name?: string; address?: string; phone?: string; license?: string; capacity?: number; autoWeeklyBilling?: boolean; cacfpRenewalDate?: string }>(() => '/center', 'PATCH', v => v);
 export const useAddClassroom = () => useCompassMutation<{ name: string; ageRange: string; capacity: number; ratioLimit: number; rates: TuitionRates }>(() => '/classrooms', 'POST', v => v);
 export const useUpdateClassroom = () => useCompassMutation<{ classroomId: string; name?: string; ageRange?: string; capacity?: number; ratioLimit?: number; rates?: TuitionRates }>(v => `/classrooms/${v.classroomId}`, 'PATCH', ({ classroomId: _id, ...rest }) => rest);
 export const useRunWeeklyBilling = () => useCompassMutation<Record<string, never>>(() => '/billing/run-weekly', 'POST', () => ({}));
@@ -139,6 +139,12 @@ export const useUpdateViolation = () => useCompassMutation<{ violationId: string
 export const useAddCorrectiveAction = () => useCompassMutation<{ violationId?: string; description: string; assignedTo: string; dueDate: string }>(() => '/corrective-actions', 'POST', v => v);
 export const useUpdateCorrectiveAction = () => useCompassMutation<{ actionId: string; status: CorrectiveActionStatus }>(v => `/corrective-actions/${v.actionId}`, 'PATCH', v => ({ status: v.status }));
 export const useAddDrill = () => useCompassMutation<{ type: DrillType; date: string; timeOfDay: string; durationMinutes: number; participants: number; notes?: string }>(() => '/drills', 'POST', v => v);
+export const useAddComplianceCheck = () => useCompassMutation<{ category: 'monitoring' | 'health_safety'; item: string }>(() => '/compliance-checks', 'POST', v => v);
+export const useAddStandardChecklist = () => useCompassMutation<{ category: 'monitoring' | 'health_safety' }>(() => '/compliance-checks/standard', 'POST', v => v);
+export const useDeleteComplianceCheck = () => useCompassMutation<{ checkId: string }>(v => `/compliance-checks/${v.checkId}`, 'DELETE', () => ({}));
+export const useAddCacfpClaim = () => useCompassMutation<{ month: string }>(() => '/cacfp-claims', 'POST', v => v);
+export const useUpdateCacfpClaim = () => useCompassMutation<{ claimId: string; status?: 'draft' | 'submitted' | 'approved' | 'paid'; amount?: number; daysSubmitted?: number }>(v => `/cacfp-claims/${v.claimId}`, 'PATCH', ({ claimId: _claimId, ...rest }) => rest);
+export const useDeleteCacfpClaim = () => useCompassMutation<{ claimId: string }>(v => `/cacfp-claims/${v.claimId}`, 'DELETE', () => ({}));
 export const useUpdateComplianceCheck = () => useCompassMutation<{ checkId: string; status: ComplianceCheckStatus }>(v => `/compliance-checks/${v.checkId}`, 'PATCH', v => ({ status: v.status }));
 
 // Marks the visible thread's incoming messages as read so unread badges clear.
