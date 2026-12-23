@@ -18,20 +18,27 @@ function LogActivityModal({ data, onClose }: { data: DashboardData; onClose: () 
   const [title, setTitle] = useState('A lovely little moment');
   const [body, setBody] = useState('');
   const [value, setValue] = useState('');
+  const [error, setError] = useState('');
+  const allIds = data.children.map(child => child.id);
+  const allSelected = allIds.length > 0 && allIds.every(id => selected.includes(id));
+  const missing = !selected.length ? 'Tag at least one child to share this update.' : !body.trim() ? 'Add a note under What happened? to share this update.' : '';
   return <Modal title="Log an activity" eyebrow="Share the day" onClose={onClose} wide>
     <form className="quick-log-form" onSubmit={async event => {
-      event.preventDefault();
-      await create.mutateAsync({ childIds: selected, type, title, body, value: value || undefined, mediaUrl: type === 'moment' ? MOMENT_TOKEN : undefined });
-      onClose();
+      event.preventDefault(); setError('');
+      try {
+        await create.mutateAsync({ childIds: selected, type, title, body, value: value || undefined, mediaUrl: type === 'moment' ? MOMENT_TOKEN : undefined });
+        onClose();
+      } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not share this update.'); }
     }}>
       <div className="quick-type-grid">{TYPES.map(({ id, label, icon: Icon }) => <button type="button" className={type === id ? 'active' : ''} key={id} onClick={() => { setType(id); setTitle(id === 'meal' ? 'Lunch' : id === 'nap' ? 'Rest time' : id === 'learning' ? 'Learning discovery' : id === 'incident' ? 'Incident note' : id === 'note' ? 'Care note' : 'A lovely little moment'); }}><Icon size={21}/><span>{label}</span></button>)}</div>
-      <div className="field-group"><label>Tag children</label><div className="child-tag-picker">{data.children.map(child => <button type="button" key={child.id} className={selected.includes(child.id) ? 'selected' : ''} onClick={() => setSelected(items => items.includes(child.id) ? items.filter(id => id !== child.id) : [...items, child.id])}><Avatar label={`${child.firstName} ${child.lastName}`} tone={child.avatar} size="sm"/><span>{child.firstName}</span>{selected.includes(child.id) ? <Check size={14}/> : null}</button>)}</div></div>
+      <div className="field-group"><label>Tag children{data.children.length > 1 ? <button type="button" className="link-button select-all-link" onClick={() => setSelected(allSelected ? [] : allIds)}>{allSelected ? 'Clear all' : 'Tag all children'}</button> : null}</label>{!data.children.length ? <p className="empty-note">Add children on the Children page first, then tag them here.</p> : null}<div className="child-tag-picker">{data.children.map(child => <button type="button" key={child.id} className={selected.includes(child.id) ? 'selected' : ''} onClick={() => setSelected(items => items.includes(child.id) ? items.filter(id => id !== child.id) : [...items, child.id])}><Avatar label={`${child.firstName} ${child.lastName}`} tone={child.avatar} size="sm"/><span>{child.firstName}</span>{selected.includes(child.id) ? <Check size={14}/> : null}</button>)}</div></div>
       <div className="form-row">
         <label>Title<input required maxLength={80} value={title} onChange={event => setTitle(event.target.value)}/></label>
         <label>Quick detail<input maxLength={80} value={value} onChange={event => setValue(event.target.value)} placeholder={type === 'meal' ? 'Ate all / some' : type === 'nap' ? '1h 20m' : 'Optional'}/></label>
       </div>
       <label>What happened?<textarea required maxLength={600} value={body} onChange={event => setBody(event.target.value)} placeholder="Add a warm, useful note for the family…" rows={4}/></label>
-      <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-primary" disabled={!selected.length || !body || create.isPending}>{create.isPending ? 'Sharing…' : 'Share update'}<Send size={16}/></Button></div>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      <div className="modal-actions">{missing ? <span className="form-hint-inline">{missing}</span> : null}<Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-primary" disabled={!selected.length || !body.trim() || create.isPending}>{create.isPending ? 'Sharing…' : 'Share update'}<Send size={16}/></Button></div>
     </form>
   </Modal>;
 }

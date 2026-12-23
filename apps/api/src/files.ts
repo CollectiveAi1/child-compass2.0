@@ -123,6 +123,7 @@ export function canSee(user: User, document: CenterDocument): boolean {
   if (document.uploadedById ? document.uploadedById === user.id : user.role !== 'parent' && document.uploadedBy === user.name) return true;
   const audience = fileAudienceOf(document);
   if (audience === 'admins') return false;
+  if (audience === 'person') return user.role !== 'parent' && document.staffId === user.id;
   if (audience === 'everyone') return true;
   if (user.role === 'teacher') {
     if (audience === 'staff') return true;
@@ -144,6 +145,8 @@ const sharingSchema = z.object({
   audience: z.enum(FILE_AUDIENCES as [FileAudience, ...FileAudience[]]).default('staff'),
   classroomId: z.string().max(80).optional(),
   childId: z.string().max(80).optional(),
+  staffId: z.string().max(80).optional(),
+  credential: z.string().trim().max(80).optional(),
   note: z.string().max(300).optional(),
 });
 const metaSchema = sharingSchema.extend({
@@ -163,8 +166,14 @@ type Sharing = z.infer<typeof sharingSchema>;
  * Checks that the person may share with this audience, and keeps only the
  * classroom or child the audience needs. Answers an error message if not.
  */
-function checkSharing(user: User, sharing: Sharing): { value: Pick<CenterDocument, 'audience' | 'classroomId' | 'childId'> } | { error: string } {
+function checkSharing(user: User, sharing: Sharing): { value: Pick<CenterDocument, 'audience' | 'classroomId' | 'childId' | 'staffId' | 'credential'> } | { error: string } {
   const data = store();
+  if (sharing.audience === 'person') {
+    const member = data.users.find(item => item.id === sharing.staffId && item.centerId === user.centerId && item.role !== 'parent');
+    if (!member) return { error: 'Pick the staff member this file belongs to.' };
+    if (user.role === 'teacher' && member.id !== user.id) return { error: 'Teachers can add files to their own staff file only.' };
+    return { value: { audience: 'person', staffId: member.id, ...(sharing.credential ? { credential: sharing.credential } : {}) } };
+  }
   if (sharing.audience === 'classroom') {
     const room = data.classrooms.find(item => item.id === sharing.classroomId);
     if (!room) return { error: 'Pick the classroom to share with.' };
@@ -281,10 +290,12 @@ export function registerFileRoutes(app: Express, broadcast: (event: string, payl
     if (!parsed.success) return invalid(res, 'Please check the file details.');
     const body = parsed.data;
     if (body.audience) {
-      const sharing = checkSharing(req.user!, { audience: body.audience, classroomId: body.classroomId, childId: body.childId });
+      const sharing = checkSharing(req.user!, { audience: body.audience, classroomId: body.classroomId, childId: body.childId, staffId: body.staffId, credential: body.credential });
       if ('error' in sharing) return invalid(res, sharing.error);
       delete document.classroomId;
       delete document.childId;
+      delete document.staffId;
+      delete document.credential;
       Object.assign(document, sharing.value);
     }
     if (body.name) document.name = body.name;

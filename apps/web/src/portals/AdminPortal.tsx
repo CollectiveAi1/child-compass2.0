@@ -111,7 +111,7 @@ export function AdminPortal() {
       {active === 'curriculum' ? <CurriculumTab data={data}/> : null}
       {active === 'activities' ? <ActivitiesTab data={data} openLog={intent === 'log-activity'} onLogHandled={consumeIntent}/> : null}
       {active === 'communications' ? <CommunicationsTab data={data}/> : null}
-      {active === 'files' ? <FileCabinet data={data} title="Files" subtitle="Share forms, policies, newsletters and records with staff, one classroom, one family or everyone at the center."/> : null}
+      {active === 'files' ? <FileCabinet data={data} title="Files" subtitle="Share forms, policies, newsletters and records with staff, one classroom, one family, one staff member or everyone at the center."/> : null}
       {active === 'billing' ? <BillingTab data={data} openRecord={intent === 'record-payment'} onRecordHandled={consumeIntent}/> : null}
       {active === 'cacfp' ? <CacfpTab data={data}/> : null}
       {active === 'licensing' ? <LicensingTab data={data} onUpgrade={openPlans}/> : null}

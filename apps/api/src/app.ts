@@ -1,8 +1,8 @@
 import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import type { Activity, AttendanceStatus, CenterEvent, Child, Classroom, Complaint, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
-import { buildAdvancedReport, isAdvancedReport, subscriptionLock, weekMondayOf, type TrainingView } from '@compass/shared';
+import type { Activity, AttendanceStatus, CacfpClaim, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import { buildAdvancedReport, isAdvancedReport, STANDARD_CHECKLISTS, subscriptionLock, weekMondayOf, type TrainingView } from '@compass/shared';
 import { currentAccess, requireFeature, supportContact } from './planAccess';
 import { allow, authenticate, bearerToken, centerScope, roleFromToken, type AuthRequest } from './auth';
 import { store, today } from './store';
@@ -54,7 +54,8 @@ const staffUpdateSchema = z.object({ title: z.string().max(60).optional(), phone
 const mealSchema = z.object({ date: z.string().min(8).max(10), meal: z.enum(['breakfast', 'lunch', 'snack']), childCount: z.number().int().min(0).max(500), adultCount: z.number().int().min(0).max(100) });
 const eventSchema = z.object({ title: z.string().min(1).max(120), date: z.string().min(8).max(10), time: z.string().max(40).optional(), detail: z.string().max(300).optional(), attendees: z.number().int().min(0).max(1000).optional() });
 // dataUrl length cap keeps uploads under Vercel's serverless body limit (~4.5 MB).
-const centerSchema = z.object({ name: z.string().min(1).max(100).optional(), address: z.string().max(160).optional(), phone: z.string().max(30).optional(), license: z.string().max(40).optional(), capacity: z.number().int().min(1).max(500).optional(), autoWeeklyBilling: z.boolean().optional() });
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-08-15.');
+const centerSchema = z.object({ name: z.string().min(1).max(100).optional(), address: z.string().max(160).optional(), phone: z.string().max(30).optional(), license: z.string().max(40).optional(), capacity: z.number().int().min(1).max(500).optional(), autoWeeklyBilling: z.boolean().optional(), cacfpRenewalDate: z.union([isoDate, z.literal('')]).optional() });
 const ratesSchema = z.object({ registrationFee: z.number().int().min(0).max(10_000_000), weeklyTuition: z.number().int().min(0).max(10_000_000), lateFee: z.number().int().min(0).max(10_000_000), miscFee: z.number().int().min(0).max(10_000_000) });
 const classroomCreateSchema = z.object({ name: z.string().min(1).max(60), ageRange: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100), ratioLimit: z.number().int().min(1).max(30), rates: ratesSchema });
 const classroomUpdateSchema = z.object({ name: z.string().min(1).max(60).optional(), ageRange: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100).optional(), ratioLimit: z.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
@@ -74,6 +75,15 @@ const actionCreateSchema = z.object({ violationId: z.string().optional(), descri
 const actionUpdateSchema = z.object({ status: z.enum(['open', 'in_progress', 'completed', 'verified']) });
 const drillCreateSchema = z.object({ type: z.enum(['fire', 'tornado', 'lockdown', 'evacuation']), date: z.string().min(8).max(10), timeOfDay: z.string().min(1).max(20), durationMinutes: z.number().int().min(1).max(240), participants: z.number().int().min(0).max(500), notes: z.string().max(300).optional() });
 const complianceCheckUpdateSchema = z.object({ status: z.enum(['compliant', 'action_needed', 'pending']) });
+const checklistCategorySchema = z.enum(['monitoring', 'health_safety']);
+const complianceCheckCreateSchema = z.object({ category: checklistCategorySchema, item: z.string().trim().min(1).max(160) });
+const standardChecklistSchema = z.object({ category: checklistCategorySchema });
+const cacfpClaimCreateSchema = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/, 'Use a month like 2026-12.') });
+const cacfpClaimUpdateSchema = z.object({
+  status: z.enum(['draft', 'submitted', 'approved', 'paid']).optional(),
+  amount: z.number().int().min(0).max(100_000_000).optional(),
+  daysSubmitted: z.number().int().min(0).max(31).optional(),
+});
 
 // A child is "in someone's care" when the admin runs the center, the teacher
 // covers the child's classroom, or the parent is one of the child's guardians.
@@ -146,7 +156,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
   const messages = data.messages.filter(message => user.role === 'admin' || message.senderId === user.id || message.recipientIds.includes(user.id) || visibleChildIds.includes(message.childId));
   const invoices = user.role === 'admin' ? data.invoices : user.role === 'parent' ? data.invoices.filter(invoice => invoice.guardianId === user.id) : [];
   const curriculum = user.role === 'parent' ? [] : data.curriculum.filter(item => user.role === 'admin' || roomIds.includes(item.classroomId));
-  const staff = user.role === 'admin' ? data.users.filter(item => item.role !== 'parent') : data.users.filter(item => item.role === 'teacher' && item.classroomIds.some(id => roomIds.includes(id)));
+  const staff = user.role === 'admin' ? data.users.filter(item => item.role !== 'parent') : data.users.filter(item => (user.role === 'teacher' && item.id === user.id) || (item.role === 'teacher' && item.classroomIds.some(id => roomIds.includes(id))));
   const revenueCollected = invoices.filter(invoice => invoice.status === 'paid').reduce((sum, invoice) => sum + invoice.amount, 0);
   const revenueOutstanding = invoices.filter(invoice => invoice.status !== 'paid').reduce((sum, invoice) => sum + invoice.amount, 0);
   const enrollments = user.role === 'admin' ? data.enrollments : [];
@@ -721,6 +731,78 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     check.lastChecked = today();
     broadcast('data:updated', { type: 'compliance_check', id: check.id });
     return res.json(check);
+  });
+
+  // Checklists start empty for a new center: load the standard items, add
+  // the center's own, and remove what doesn't apply.
+  app.post('/api/compliance-checks', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const body = parseBody(complianceCheckCreateSchema, req.body, res);
+    if (!body) return;
+    const checks = store().complianceChecks;
+    if (checks.filter(item => item.category === body.category).length >= 100) return res.status(409).json({ error: 'too_many', message: 'A checklist can hold up to 100 items.' });
+    const check: ComplianceCheck = { id: uid('check'), centerId: req.user!.centerId, category: body.category, item: body.item, status: 'pending', lastChecked: '' };
+    checks.push(check);
+    broadcast('data:updated', { type: 'compliance_check', id: check.id });
+    return res.status(201).json(check);
+  });
+
+  app.post('/api/compliance-checks/standard', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const body = parseBody(standardChecklistSchema, req.body, res);
+    if (!body) return;
+    const checks = store().complianceChecks;
+    const have = new Set(checks.filter(item => item.category === body.category).map(item => item.item.toLowerCase()));
+    const added: ComplianceCheck[] = STANDARD_CHECKLISTS[body.category]
+      .filter(item => !have.has(item.toLowerCase()))
+      .map(item => ({ id: uid('check'), centerId: req.user!.centerId, category: body.category, item, status: 'pending', lastChecked: '' }));
+    checks.push(...added);
+    if (added.length) broadcast('data:updated', { type: 'compliance_check', count: added.length });
+    return res.status(added.length ? 201 : 200).json({ added });
+  });
+
+  app.delete('/api/compliance-checks/:checkId', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const checks = store().complianceChecks;
+    const index = checks.findIndex(item => item.id === req.params.checkId && item.centerId === req.user!.centerId);
+    if (index < 0) return res.status(404).json({ error: 'not_found', message: 'Checklist item not found.' });
+    const [removed] = checks.splice(index, 1);
+    broadcast('data:updated', { type: 'compliance_check', id: removed!.id });
+    return res.json({ removed: req.params.checkId ?? req.params.claimId });
+  });
+
+  // CACFP claims: a director opens a month's claim, and the days entered come
+  // from the meal counts recorded that month until the claim is submitted.
+  const mealDaysIn = (month: string) => new Set(store().meals.filter(meal => meal.date.startsWith(month)).map(meal => meal.date)).size;
+  const daysInMonth = (month: string) => new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+  app.post('/api/cacfp-claims', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const body = parseBody(cacfpClaimCreateSchema, req.body, res);
+    if (!body) return;
+    const claims = store().cacfpClaims;
+    if (claims.some(claim => claim.month === body.month)) return res.status(409).json({ error: 'claim_exists', message: 'There is already a claim for that month.' });
+    const claim: CacfpClaim = { id: uid('claim'), centerId: req.user!.centerId, month: body.month, status: 'draft', amount: 0, daysSubmitted: mealDaysIn(body.month), daysInMonth: daysInMonth(body.month) };
+    claims.unshift(claim);
+    claims.sort((a, b) => b.month.localeCompare(a.month));
+    broadcast('data:updated', { type: 'cacfp_claim', id: claim.id });
+    return res.status(201).json(claim);
+  });
+
+  app.patch('/api/cacfp-claims/:claimId', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const body = parseBody(cacfpClaimUpdateSchema, req.body, res);
+    if (!body) return;
+    const claim = store().cacfpClaims.find(item => item.id === req.params.claimId && item.centerId === req.user!.centerId);
+    if (!claim) return res.status(404).json({ error: 'not_found', message: 'Claim not found.' });
+    Object.assign(claim, body);
+    if (claim.daysSubmitted > claim.daysInMonth) claim.daysSubmitted = claim.daysInMonth;
+    broadcast('data:updated', { type: 'cacfp_claim', id: claim.id });
+    return res.json(claim);
+  });
+
+  app.delete('/api/cacfp-claims/:claimId', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const claims = store().cacfpClaims;
+    const index = claims.findIndex(item => item.id === req.params.claimId && item.centerId === req.user!.centerId);
+    if (index < 0) return res.status(404).json({ error: 'not_found', message: 'Claim not found.' });
+    if (claims[index]!.status !== 'draft') return res.status(409).json({ error: 'claim_submitted', message: 'Only a draft claim can be removed.' });
+    claims.splice(index, 1);
+    broadcast('data:updated', { type: 'cacfp_claim', id: req.params.claimId });
+    return res.json({ removed: req.params.checkId ?? req.params.claimId });
   });
 
   app.post('/api/time-clock/clock-in', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
