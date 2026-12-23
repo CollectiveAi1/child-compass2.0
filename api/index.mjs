@@ -715,7 +715,14 @@ function runInCenter(holder, fn) {
 function unsubscribedAccess(env = process.env) {
   return env.COMPASS_UNSUBSCRIBED_PLAN?.trim().toLowerCase() === "essentials" ? "essentials" : "full";
 }
-var currentAccess = () => planAccess(store().center, unsubscribedAccess());
+function fullAccessCenters(env = process.env) {
+  return new Set((env.COMPASS_FULL_ACCESS_CENTERS ?? "").split(",").map((id) => id.trim()).filter(Boolean));
+}
+function currentAccess() {
+  const center = store().center;
+  const unsubscribed = fullAccessCenters().has(center.id) ? "full" : unsubscribedAccess();
+  return planAccess(center, unsubscribed);
+}
 function requireFeature(feature) {
   return (_req, res, next) => {
     if (hasFeature(currentAccess(), feature)) return next();

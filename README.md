@@ -100,6 +100,7 @@ Setup, in Square sandbox first:
 | `COMPASS_OPS_KEY` | Optional secret that unlocks `POST /api/square/sync` |
 | `COMPASS_OPEN_SIGNUP` | Free center sign-up is off while subscriptions are on; `1` turns it back on |
 | `COMPASS_UNSUBSCRIBED_PLAN` | Optional: `essentials` holds a center with no subscription to Essentials' features and 75 children. Unset, such centers keep everything |
+| `COMPASS_FULL_ACCESS_CENTERS` | Optional: comma-separated center ids (test and demo centers) that keep everything while they have no subscription, even with `COMPASS_UNSUBSCRIBED_PLAN=essentials`. A listed center that subscribes follows its plan |
 | `COMPASS_SUPPORT_EMAIL` | Optional: where Contact Support writes (default `support@childcompass.app`); Professional centers' mail is marked PRIORITY |
 
 **What each plan includes** (from the Subscription Package Guide). Every plan has the core tools: enrollment and child records, attendance and check-in, classrooms, staff records, tuition and billing, parent accounts and messaging, daily activities, CACFP meal tracking, licensing documentation, curriculum, files, the standard reports and email support. Essentials covers up to 75 enrolled children ($99/month). Professional ($179/month) covers up to 200 and adds:
