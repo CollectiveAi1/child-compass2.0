@@ -122,6 +122,7 @@ A half-finished setup (some of the required variables set, some missing) logs wh
 | `COMPASS_SMTP_USER`, `COMPASS_SMTP_PASS` | The SMTP username and password (secret) |
 | `COMPASS_SMTP_FROM` | The sender, e.g. `Child Care Compass <noreply@yourdomain.com>` |
 | `COMPASS_ALERT_TIME_ZONE` | Optional: the time zone alert times are given in (default `America/New_York`) |
+| `COMPASS_ALERT_TEST_EMAIL` | Optional: where `POST /api/ops/test-alert` (header `x-compass-ops-key`, needs `COMPASS_OPS_KEY`) sends one sample alert marked TEST, to check the email settings. It never goes to the real recipients |
 
 Serverless notes:
 

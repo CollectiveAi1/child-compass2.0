@@ -347,9 +347,33 @@ function subscriptionLock(subscription, now = /* @__PURE__ */ new Date()) {
   }
   return void 0;
 }
-var DOCUMENT_CATEGORIES = ["forms", "policies", "newsletters", "attendance", "financial", "medical", "enrollment", "licensing", "curriculum", "other"];
-var FILE_AUDIENCES = ["admins", "staff", "everyone", "classroom", "family"];
+var DOCUMENT_CATEGORIES = ["forms", "policies", "newsletters", "attendance", "financial", "medical", "enrollment", "licensing", "curriculum", "personnel", "other"];
+var FILE_AUDIENCES = ["admins", "staff", "everyone", "classroom", "family", "person"];
 var fileAudienceOf = (document) => document.audience ?? "staff";
+var STANDARD_CHECKLISTS = {
+  monitoring: [
+    "Daily attendance records complete and signed",
+    "Staff/child ratio logs current for all classrooms",
+    "Medication administration logs double-signed",
+    "Child files audited (immunizations, contacts, physicals)",
+    "Staff files audited (credentials, background checks)",
+    "Incident reports filed and parent-signed within 24 hours",
+    "Emergency drill log current (fire monthly, tornado and lockdown quarterly)",
+    "Written policies posted and parent handbook acknowledged"
+  ],
+  health_safety: [
+    "Smoke detectors and fire extinguishers inspected",
+    "First aid kits stocked in every classroom and vehicle",
+    "Cleaning chemicals locked and out of reach",
+    "Playground surfacing depth measured and raked",
+    "Emergency numbers and evacuation maps posted in each room",
+    "Daily sanitization schedule completed and initialed",
+    "Outlets covered and cords out of children\u2019s reach",
+    "Safe-sleep practices followed in the infant room (cribs bare, babies on backs)",
+    "Food stored, labeled and refrigerated at safe temperatures",
+    "Handwashing sinks stocked with soap and paper towels"
+  ]
+};
 function formatMoney(cents) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 }
@@ -1529,6 +1553,7 @@ function canSee(user, document) {
   if (document.uploadedById ? document.uploadedById === user.id : user.role !== "parent" && document.uploadedBy === user.name) return true;
   const audience = fileAudienceOf(document);
   if (audience === "admins") return false;
+  if (audience === "person") return user.role !== "parent" && document.staffId === user.id;
   if (audience === "everyone") return true;
   if (user.role === "teacher") {
     if (audience === "staff") return true;
@@ -1546,6 +1571,8 @@ var sharingSchema = z2.object({
   audience: z2.enum(FILE_AUDIENCES).default("staff"),
   classroomId: z2.string().max(80).optional(),
   childId: z2.string().max(80).optional(),
+  staffId: z2.string().max(80).optional(),
+  credential: z2.string().trim().max(80).optional(),
   note: z2.string().max(300).optional()
 });
 var metaSchema = sharingSchema.extend({
@@ -1561,6 +1588,12 @@ var updateSchema = sharingSchema.partial().extend({
 });
 function checkSharing(user, sharing) {
   const data = store();
+  if (sharing.audience === "person") {
+    const member = data.users.find((item) => item.id === sharing.staffId && item.centerId === user.centerId && item.role !== "parent");
+    if (!member) return { error: "Pick the staff member this file belongs to." };
+    if (user.role === "teacher" && member.id !== user.id) return { error: "Teachers can add files to their own staff file only." };
+    return { value: { audience: "person", staffId: member.id, ...sharing.credential ? { credential: sharing.credential } : {} } };
+  }
   if (sharing.audience === "classroom") {
     const room = data.classrooms.find((item) => item.id === sharing.classroomId);
     if (!room) return { error: "Pick the classroom to share with." };
@@ -1686,10 +1719,12 @@ function registerFileRoutes(app2, broadcast, storage) {
     if (!parsed.success) return invalid2(res, "Please check the file details.");
     const body = parsed.data;
     if (body.audience) {
-      const sharing = checkSharing(req.user, { audience: body.audience, classroomId: body.classroomId, childId: body.childId });
+      const sharing = checkSharing(req.user, { audience: body.audience, classroomId: body.classroomId, childId: body.childId, staffId: body.staffId, credential: body.credential });
       if ("error" in sharing) return invalid2(res, sharing.error);
       delete document.classroomId;
       delete document.childId;
+      delete document.staffId;
+      delete document.credential;
       Object.assign(document, sharing.value);
     }
     if (body.name) document.name = body.name;
@@ -1857,25 +1892,44 @@ function createAlertsFromEnv(env = process.env, makeSender = smtpSender) {
     return void 0;
   }
   const send = makeSender({ host, port, from, user: env.COMPASS_SMTP_USER?.trim() || void 0, pass: env.COMPASS_SMTP_PASS || void 0 });
-  return { recipients, send: (message) => send({ ...message, from, to: recipients }) };
+  return { recipients, send: (message, to) => send({ ...message, from, to: to?.length ? to : recipients }) };
 }
 async function sendAlert(alerts, message, timeoutMs = 4e3) {
-  if (!alerts) return false;
+  return (await trySendAlert(alerts, message, void 0, timeoutMs)).sent;
+}
+async function trySendAlert(alerts, message, to, timeoutMs = 4e3) {
+  if (!alerts) return { sent: false, error: "Admin alerts are not set up on this server." };
   let timer;
   try {
     await Promise.race([
-      alerts.send(message),
+      alerts.send(message, to),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
       })
     ]);
-    return true;
+    return { sent: true };
   } catch (error) {
-    console.error(`Admin alert "${message.subject}" was not sent:`, error instanceof Error ? error.message : error);
-    return false;
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Admin alert "${message.subject}" was not sent:`, reason);
+    return { sent: false, error: reason.slice(0, 300) };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+function testAlert(appUrl, timeZone) {
+  const sample = newCenterAlert({
+    centerName: "Sample Learning Center",
+    plan: "essentials",
+    directorName: "Sample Director",
+    directorEmail: "director@example.com",
+    at: /* @__PURE__ */ new Date(),
+    timeZone,
+    login: { sent: true },
+    appUrl
+  });
+  return { subject: `TEST: ${sample.subject}`, text: `This is a test of the Child Care Compass new-center alert. No center signed up.
+
+${sample.text}` };
 }
 var line = (value) => value.replace(/[\r\n\t]+/g, " ").trim();
 function alertTime(at, timeZone = "America/New_York") {
@@ -2323,6 +2377,14 @@ function registerSquareRoutes(app2, accounts, service, send) {
     }
     return res.json({ checked: all.length, results });
   }));
+  app2.post("/api/ops/test-alert", asyncRoute(async (req, res) => {
+    const key = req.get("x-compass-ops-key") ?? "";
+    if (!service?.config.opsKey || !key || !safeEqual(key, service.config.opsKey)) return res.status(404).json({ error: "not_found", message: "That route does not exist." });
+    const to = (process.env.COMPASS_ALERT_TEST_EMAIL ?? "").trim();
+    if (!z4.string().email().safeParse(to).success) return res.status(409).json({ error: "no_test_address", message: "Set COMPASS_ALERT_TEST_EMAIL to one email address first." });
+    const outcome = await trySendAlert(accounts.alerts, testAlert(accounts.appUrl(req), accounts.alertTimeZone), [to], 8e3);
+    return res.status(outcome.sent ? 200 : 502).json({ ...outcome, to });
+  }));
 }
 var planSchema = z4.object({ plan: z4.enum(["essentials", "professional"]) });
 var cardSchema = z4.object({ sourceId: z4.string().min(1).max(512), idempotencyKey: z4.string().min(8).max(45), verificationToken: z4.string().max(2048).optional() });
@@ -2534,7 +2596,8 @@ var staffCreateSchema = z5.object({ name: z5.string().min(1).max(80), email: z5.
 var staffUpdateSchema = z5.object({ title: z5.string().max(60).optional(), phone: z5.string().max(30).optional(), classroomIds: z5.array(z5.string()).max(6).optional(), credentials: z5.array(credentialSchema).max(12).optional() });
 var mealSchema = z5.object({ date: z5.string().min(8).max(10), meal: z5.enum(["breakfast", "lunch", "snack"]), childCount: z5.number().int().min(0).max(500), adultCount: z5.number().int().min(0).max(100) });
 var eventSchema = z5.object({ title: z5.string().min(1).max(120), date: z5.string().min(8).max(10), time: z5.string().max(40).optional(), detail: z5.string().max(300).optional(), attendees: z5.number().int().min(0).max(1e3).optional() });
-var centerSchema = z5.object({ name: z5.string().min(1).max(100).optional(), address: z5.string().max(160).optional(), phone: z5.string().max(30).optional(), license: z5.string().max(40).optional(), capacity: z5.number().int().min(1).max(500).optional(), autoWeeklyBilling: z5.boolean().optional() });
+var isoDate = z5.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2027-08-15.");
+var centerSchema = z5.object({ name: z5.string().min(1).max(100).optional(), address: z5.string().max(160).optional(), phone: z5.string().max(30).optional(), license: z5.string().max(40).optional(), capacity: z5.number().int().min(1).max(500).optional(), autoWeeklyBilling: z5.boolean().optional(), cacfpRenewalDate: z5.union([isoDate, z5.literal("")]).optional() });
 var ratesSchema = z5.object({ registrationFee: z5.number().int().min(0).max(1e7), weeklyTuition: z5.number().int().min(0).max(1e7), lateFee: z5.number().int().min(0).max(1e7), miscFee: z5.number().int().min(0).max(1e7) });
 var classroomCreateSchema = z5.object({ name: z5.string().min(1).max(60), ageRange: z5.string().min(1).max(40), color: z5.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z5.number().int().min(1).max(100), ratioLimit: z5.number().int().min(1).max(30), rates: ratesSchema });
 var classroomUpdateSchema = z5.object({ name: z5.string().min(1).max(60).optional(), ageRange: z5.string().min(1).max(40).optional(), color: z5.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z5.number().int().min(1).max(100).optional(), ratioLimit: z5.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
@@ -2552,6 +2615,15 @@ var actionCreateSchema = z5.object({ violationId: z5.string().optional(), descri
 var actionUpdateSchema = z5.object({ status: z5.enum(["open", "in_progress", "completed", "verified"]) });
 var drillCreateSchema = z5.object({ type: z5.enum(["fire", "tornado", "lockdown", "evacuation"]), date: z5.string().min(8).max(10), timeOfDay: z5.string().min(1).max(20), durationMinutes: z5.number().int().min(1).max(240), participants: z5.number().int().min(0).max(500), notes: z5.string().max(300).optional() });
 var complianceCheckUpdateSchema = z5.object({ status: z5.enum(["compliant", "action_needed", "pending"]) });
+var checklistCategorySchema = z5.enum(["monitoring", "health_safety"]);
+var complianceCheckCreateSchema = z5.object({ category: checklistCategorySchema, item: z5.string().trim().min(1).max(160) });
+var standardChecklistSchema = z5.object({ category: checklistCategorySchema });
+var cacfpClaimCreateSchema = z5.object({ month: z5.string().regex(/^\d{4}-\d{2}$/, "Use a month like 2026-12.") });
+var cacfpClaimUpdateSchema = z5.object({
+  status: z5.enum(["draft", "submitted", "approved", "paid"]).optional(),
+  amount: z5.number().int().min(0).max(1e8).optional(),
+  daysSubmitted: z5.number().int().min(0).max(31).optional()
+});
 function inCareOf(user, child) {
   if (user.role === "admin") return true;
   if (user.role === "teacher") return user.classroomIds.includes(child.classroomId);
@@ -2610,7 +2682,7 @@ function scopedDashboard(user, files, payments, plansAvailable = false) {
   const messages = data.messages.filter((message) => user.role === "admin" || message.senderId === user.id || message.recipientIds.includes(user.id) || visibleChildIds.includes(message.childId));
   const invoices = user.role === "admin" ? data.invoices : user.role === "parent" ? data.invoices.filter((invoice) => invoice.guardianId === user.id) : [];
   const curriculum = user.role === "parent" ? [] : data.curriculum.filter((item) => user.role === "admin" || roomIds.includes(item.classroomId));
-  const staff = user.role === "admin" ? data.users.filter((item) => item.role !== "parent") : data.users.filter((item) => item.role === "teacher" && item.classroomIds.some((id) => roomIds.includes(id)));
+  const staff = user.role === "admin" ? data.users.filter((item) => item.role !== "parent") : data.users.filter((item) => user.role === "teacher" && item.id === user.id || item.role === "teacher" && item.classroomIds.some((id) => roomIds.includes(id)));
   const revenueCollected = invoices.filter((invoice) => invoice.status === "paid").reduce((sum, invoice) => sum + invoice.amount, 0);
   const revenueOutstanding = invoices.filter((invoice) => invoice.status !== "paid").reduce((sum, invoice) => sum + invoice.amount, 0);
   const enrollments = user.role === "admin" ? data.enrollments : [];
@@ -3181,6 +3253,66 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
     check.lastChecked = today();
     broadcast("data:updated", { type: "compliance_check", id: check.id });
     return res.json(check);
+  });
+  app2.post("/api/compliance-checks", authenticate, allow("admin"), (req, res) => {
+    const body = parseBody(complianceCheckCreateSchema, req.body, res);
+    if (!body) return;
+    const checks = store().complianceChecks;
+    if (checks.filter((item) => item.category === body.category).length >= 100) return res.status(409).json({ error: "too_many", message: "A checklist can hold up to 100 items." });
+    const check = { id: uid("check"), centerId: req.user.centerId, category: body.category, item: body.item, status: "pending", lastChecked: "" };
+    checks.push(check);
+    broadcast("data:updated", { type: "compliance_check", id: check.id });
+    return res.status(201).json(check);
+  });
+  app2.post("/api/compliance-checks/standard", authenticate, allow("admin"), (req, res) => {
+    const body = parseBody(standardChecklistSchema, req.body, res);
+    if (!body) return;
+    const checks = store().complianceChecks;
+    const have = new Set(checks.filter((item) => item.category === body.category).map((item) => item.item.toLowerCase()));
+    const added = STANDARD_CHECKLISTS[body.category].filter((item) => !have.has(item.toLowerCase())).map((item) => ({ id: uid("check"), centerId: req.user.centerId, category: body.category, item, status: "pending", lastChecked: "" }));
+    checks.push(...added);
+    if (added.length) broadcast("data:updated", { type: "compliance_check", count: added.length });
+    return res.status(added.length ? 201 : 200).json({ added });
+  });
+  app2.delete("/api/compliance-checks/:checkId", authenticate, allow("admin"), (req, res) => {
+    const checks = store().complianceChecks;
+    const index = checks.findIndex((item) => item.id === req.params.checkId && item.centerId === req.user.centerId);
+    if (index < 0) return res.status(404).json({ error: "not_found", message: "Checklist item not found." });
+    const [removed] = checks.splice(index, 1);
+    broadcast("data:updated", { type: "compliance_check", id: removed.id });
+    return res.json({ removed: req.params.checkId ?? req.params.claimId });
+  });
+  const mealDaysIn = (month) => new Set(store().meals.filter((meal) => meal.date.startsWith(month)).map((meal) => meal.date)).size;
+  const daysInMonth = (month) => new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+  app2.post("/api/cacfp-claims", authenticate, allow("admin"), (req, res) => {
+    const body = parseBody(cacfpClaimCreateSchema, req.body, res);
+    if (!body) return;
+    const claims = store().cacfpClaims;
+    if (claims.some((claim2) => claim2.month === body.month)) return res.status(409).json({ error: "claim_exists", message: "There is already a claim for that month." });
+    const claim = { id: uid("claim"), centerId: req.user.centerId, month: body.month, status: "draft", amount: 0, daysSubmitted: mealDaysIn(body.month), daysInMonth: daysInMonth(body.month) };
+    claims.unshift(claim);
+    claims.sort((a, b) => b.month.localeCompare(a.month));
+    broadcast("data:updated", { type: "cacfp_claim", id: claim.id });
+    return res.status(201).json(claim);
+  });
+  app2.patch("/api/cacfp-claims/:claimId", authenticate, allow("admin"), (req, res) => {
+    const body = parseBody(cacfpClaimUpdateSchema, req.body, res);
+    if (!body) return;
+    const claim = store().cacfpClaims.find((item) => item.id === req.params.claimId && item.centerId === req.user.centerId);
+    if (!claim) return res.status(404).json({ error: "not_found", message: "Claim not found." });
+    Object.assign(claim, body);
+    if (claim.daysSubmitted > claim.daysInMonth) claim.daysSubmitted = claim.daysInMonth;
+    broadcast("data:updated", { type: "cacfp_claim", id: claim.id });
+    return res.json(claim);
+  });
+  app2.delete("/api/cacfp-claims/:claimId", authenticate, allow("admin"), (req, res) => {
+    const claims = store().cacfpClaims;
+    const index = claims.findIndex((item) => item.id === req.params.claimId && item.centerId === req.user.centerId);
+    if (index < 0) return res.status(404).json({ error: "not_found", message: "Claim not found." });
+    if (claims[index].status !== "draft") return res.status(409).json({ error: "claim_submitted", message: "Only a draft claim can be removed." });
+    claims.splice(index, 1);
+    broadcast("data:updated", { type: "cacfp_claim", id: req.params.claimId });
+    return res.json({ removed: req.params.checkId ?? req.params.claimId });
   });
   app2.post("/api/time-clock/clock-in", authenticate, allow("admin", "teacher"), (req, res) => {
     const open = store().timeEntries.find((entry2) => entry2.userId === req.user.id && !entry2.clockOut);

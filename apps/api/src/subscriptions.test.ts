@@ -576,6 +576,41 @@ describe('new-center alerts', () => {
     expect(sent[0].text).toContain('has no email address');
   });
 
+  it('sends a test alert only to the test address, and only with the ops key', async () => {
+    const sentTo: string[][] = [];
+    const alerts: AdminAlerts = { recipients: ['owner@compass.test'], async send(_message, to) { sentTo.push(to ?? this.recipients); } };
+    const ctx = setup(alerts);
+    const previous = process.env.COMPASS_ALERT_TEST_EMAIL;
+    try {
+      expect((await request(ctx.app).post('/api/ops/test-alert')).status).toBe(404);
+      expect((await request(ctx.app).post('/api/ops/test-alert').set('x-compass-ops-key', 'wrong')).status).toBe(404);
+      delete process.env.COMPASS_ALERT_TEST_EMAIL;
+      expect((await request(ctx.app).post('/api/ops/test-alert').set('x-compass-ops-key', 'ops-key')).status).toBe(409);
+      process.env.COMPASS_ALERT_TEST_EMAIL = 'me@compass.test';
+      const sent = await request(ctx.app).post('/api/ops/test-alert').set('x-compass-ops-key', 'ops-key');
+      expect(sent.status).toBe(200);
+      expect(sent.body).toEqual({ sent: true, to: 'me@compass.test' });
+      expect(sentTo).toEqual([['me@compass.test']]);
+    } finally {
+      if (previous === undefined) delete process.env.COMPASS_ALERT_TEST_EMAIL; else process.env.COMPASS_ALERT_TEST_EMAIL = previous;
+    }
+  });
+
+  it('says why a test alert failed', async () => {
+    const { alerts } = fakeAlerts(true);
+    const ctx = setup(alerts);
+    process.env.COMPASS_ALERT_TEST_EMAIL = 'me@compass.test';
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const failed = await request(ctx.app).post('/api/ops/test-alert').set('x-compass-ops-key', 'ops-key');
+      expect(failed.status).toBe(502);
+      expect(failed.body).toEqual({ sent: false, error: 'SMTP is down', to: 'me@compass.test' });
+    } finally {
+      delete process.env.COMPASS_ALERT_TEST_EMAIL;
+      error.mockRestore();
+    }
+  });
+
   it('sends nothing for a subscription still waiting for payment', async () => {
     const { alerts, sent } = fakeAlerts();
     const ctx = setup(alerts);

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { CenterSubscription, PlanId, PlanOffer, SubscriptionView, User } from '@compass/shared';
 import { PLAN_ORDER, PLANS, subscriptionLock } from '@compass/shared';
 import { currentAccess } from './planAccess';
-import { newCenterAlert, sendAlert, unopenedPaymentAlert } from './alerts';
+import { newCenterAlert, sendAlert, testAlert, trySendAlert, unopenedPaymentAlert } from './alerts';
 import { allow, authenticate, type AuthRequest } from './auth';
 import { asyncRoute, initials, uid, type AccountContext } from './accounts';
 import { IdentityError } from './identity';
@@ -234,6 +234,17 @@ export function registerSquareRoutes(app: Express, accounts: AccountContext, ser
       results[outcome.result] = (results[outcome.result] ?? 0) + 1;
     }
     return res.json({ checked: all.length, results });
+  }));
+
+  // Sends one sample alert, marked TEST, to COMPASS_ALERT_TEST_EMAIL only (never
+  // the real recipients), to check the email settings. Hidden without the ops key.
+  app.post('/api/ops/test-alert', asyncRoute(async (req: Request, res: Response) => {
+    const key = req.get('x-compass-ops-key') ?? '';
+    if (!service?.config.opsKey || !key || !safeEqual(key, service.config.opsKey)) return res.status(404).json({ error: 'not_found', message: 'That route does not exist.' });
+    const to = (process.env.COMPASS_ALERT_TEST_EMAIL ?? '').trim();
+    if (!z.string().email().safeParse(to).success) return res.status(409).json({ error: 'no_test_address', message: 'Set COMPASS_ALERT_TEST_EMAIL to one email address first.' });
+    const outcome = await trySendAlert(accounts.alerts, testAlert(accounts.appUrl(req), accounts.alertTimeZone), [to], 8000);
+    return res.status(outcome.sent ? 200 : 502).json({ ...outcome, to });
   }));
 }
 
