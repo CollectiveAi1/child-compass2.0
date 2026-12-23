@@ -7,7 +7,7 @@ import { FamilyFiles } from '../components/FileCabinet';
 import { ShopTab } from '../components/ShopTab';
 import { Avatar, Button, ErrorScreen, IconButton, LoadingScreen, Modal, spring } from '../components/ui';
 import { SquarePayModal } from '../components/SquarePay';
-import { useDashboard, useLike, useMarkThreadRead, useMessage } from '../hooks/useCompass';
+import { useDashboard, useLike, useMarkThreadRead, useMessage, useShopOpen } from '../hooks/useCompass';
 import { momentPhoto, resolveMedia } from '../assets/momentPhoto';
 import { firstName, todayLabel } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -22,13 +22,14 @@ export function ParentPortal() {
   const thread = data && child ? data.messages.filter(item => item.childId === child.id) : undefined;
   // Opening the messages tab clears unread badges for this family's thread.
   useMarkThreadRead(active === 'messages' ? thread : undefined, user.id);
+  const shopOpen = useShopOpen();
   if (!data) return isError ? <ErrorScreen message={lockedMessage(error)} onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
   if (!child) return <ErrorScreen message="No child is linked to this account yet. Ask your center to connect your family." onRetry={() => void refetch()} onSignOut={clear}/>;
   const childName = `${child.firstName} ${child.lastName}`;
   const classroom = data.classrooms.find(room => room.id === child.classroomId);
   const teachers = data.staff.filter(member => member.classroomIds.includes(child.classroomId));
   const storyActivity = data.activities.find(activity => activity.mediaUrl) ?? data.activities[0];
-  const nav = [{ id: 'home', label: 'Home', icon: <Home/> }, { id: 'messages', label: 'Messages', icon: <MessageCircle/>, badge: data.stats.unreadMessages }, { id: 'billing', label: 'Billing', icon: <CreditCard/> }, { id: 'files', label: 'Files', icon: <FolderOpen/> }, { id: 'shop', label: 'Shop', icon: <ShoppingBag/> }, { id: 'profile', label: child.firstName, icon: <Avatar label={childName} tone={child.avatar} size="sm"/> }];
+  const nav = [{ id: 'home', label: 'Home', icon: <Home/> }, { id: 'messages', label: 'Messages', icon: <MessageCircle/>, badge: data.stats.unreadMessages }, { id: 'billing', label: 'Billing', icon: <CreditCard/> }, { id: 'files', label: 'Files', icon: <FolderOpen/> }, ...(shopOpen ? [{ id: 'shop', label: 'Shop', icon: <ShoppingBag/> }] : []), { id: 'profile', label: child.firstName, icon: <Avatar label={childName} tone={child.avatar} size="sm"/> }];
   const currentInvoice = data.invoices.find(invoice => invoice.status !== 'paid');
   const notifications = [
     ...data.messages.filter(item => item.senderId !== user.id && !item.readBy.includes(user.id)).map(item => ({ id: item.id, title: `New message about ${child.firstName}`, detail: item.body, tone: 'info' as const })),
@@ -46,7 +47,7 @@ export function ParentPortal() {
 
       {active === 'files' ? <FamilyFiles data={data}/> : null}
 
-      {active === 'shop' ? <ShopTab centerName={data.center.name}/> : null}
+      {active === 'shop' && shopOpen ? <ShopTab centerName={data.center.name}/> : null}
 
       {active === 'profile' ? <section className="parent-profile"><div className="profile-cover"><span className="cloud cloud-one"/><span className="cloud cloud-two"/><i>✦</i></div><div className="profile-person"><Avatar label={childName} tone={child.avatar} size="lg"/><h1>{childName}</h1><p>{classroom?.name ?? 'Classroom'} · {childAge(child.birthday)}</p><span className={`status-chip status-${child.attendanceStatus}`}>{child.attendanceStatus.replace('_', ' ')}</span></div><div className="profile-insights"><article><span>28</span><p>moments<br/>this month</p></article><article><span>12</span><p>learning<br/>discoveries</p></article><article><span>8</span><p>friendship<br/>moments</p></article></div><article className="profile-card"><header><h2>Care details</h2><IconButton label="Request an update to care details" onClick={() => { setMessage(`Care details update for ${child.firstName}: `); setCompose(true); }}><Settings/></IconButton></header><div><small>Birthday</small><b>{new Date(`${child.birthday}T12:00:00`).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })}</b></div><div><small>Allergies</small><b>{child.allergies.join(', ') || 'None noted'}</b></div><div><small>Authorized pickup</small><b>{child.authorizedPickup.join(' · ')}</b></div></article><button className="signout-card" onClick={clear}>Sign out of Child Care Compass <ChevronRight/></button></section> : null}
     </main>

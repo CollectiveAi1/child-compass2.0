@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ExternalLink, GraduationCap, Layers, Lock, PlugZap, RefreshCw, Search, ShoppingBag, Users } from 'lucide-react';
+import { ExternalLink, GraduationCap, Layers, RefreshCw, Search, ShoppingBag, Users } from 'lucide-react';
 import type { ShopProduct, ShopProductKind } from '@compass/shared';
 import { Button } from './ui';
 import { useShopCatalog } from '../hooks/useCompass';
@@ -64,23 +64,6 @@ export function ShopTab({ centerName, isAdmin = false }: { centerName: string; i
     </p> : null}
 
     {isLoading ? <p className="empty-note">Loading the store…</p> : null}
-
-    {status === 'not_configured' ? isAdmin
-      ? <article className="panel shop-setup">
-          <span className="shop-setup-icon"><PlugZap size={22}/></span>
-          <div>
-            <h2>Connect your Thinkific store</h2>
-            <p>The shop goes live for families and staff as soon as the server has your Thinkific credentials. Add these environment variables to the deployment (Vercel → Project → Settings → Environment Variables), then redeploy:</p>
-            <ul>
-              <li><code>THINKIFIC_API_KEY</code>: your Admin API key (Thinkific → Settings → Code &amp; analytics → API)</li>
-              <li><code>THINKIFIC_SUBDOMAIN</code>: the first part of your Thinkific address, e.g. <code>brightpath</code> for brightpath.thinkific.com</li>
-              <li><code>THINKIFIC_STORE_URL</code> <em>(optional)</em>: your custom domain if you use one, e.g. https://learn.brightpath.com</li>
-            </ul>
-            <p className="shop-lock"><Lock size={13}/> The API key stays on the server. It never reaches anyone’s browser.</p>
-          </div>
-        </article>
-      : <article className="panel shop-empty"><ShoppingBag size={26}/><h2>The shop is opening soon</h2><p>{centerName} is getting its courses and resources ready. Check back shortly.</p></article>
-      : null}
 
     {status === 'unavailable' ? <div className="shop-alert" role="status">
       <span>{products.length ? 'Showing the last synced catalog. The store couldn’t be reached just now.' : 'The store couldn’t be reached just now.'}</span>

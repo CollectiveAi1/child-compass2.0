@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
-import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, TrainingView } from '@compass/shared';
+import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, ShopCatalog, TrainingView } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
 import { uploadCenterFile, type FileDetails } from '../lib/files';
 import { useSession } from '../lib/session';
@@ -38,6 +38,21 @@ export function useShopCatalog() {
     onSuccess: catalog => client.setQueryData(['shop'], catalog),
   });
   return { ...query, refresh };
+}
+
+/**
+ * Whether centers should see the Shop at all. It shows only once a Thinkific
+ * store is connected on the server (or a synced catalog is still on hand while
+ * Thinkific is briefly unreachable). Until then the tab stays hidden for
+ * directors, teachers and families alike, so no one meets setup steps.
+ */
+export function shopIsOpen(catalog?: Pick<ShopCatalog, 'status' | 'products'>): boolean {
+  if (!catalog) return false;
+  return catalog.status === 'live' || (catalog.status === 'unavailable' && catalog.products.length > 0);
+}
+
+export function useShopOpen() {
+  return shopIsOpen(useShopCatalog().data);
 }
 
 /** Where center records are kept: the Supabase database, server memory, or (standalone demo) this browser. */

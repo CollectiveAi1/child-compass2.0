@@ -965,13 +965,6 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3,.logo-lockup{font-family:'Nunito','DM Sans',san
 .shop-price{font-size:16px;color:#0f766e}
 .shop-card-actions{display:flex;gap:7px}
 a.button{text-decoration:none}
-.shop-setup{display:flex;gap:16px;align-items:flex-start}
-.shop-setup-icon{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:#e7effe;color:#2358c9}
-.shop-setup h2{margin:0 0 6px;font-size:18px}
-.shop-setup p,.shop-setup li{font-size:13px;line-height:1.55;color:#42536b}
-.shop-setup ul{margin:8px 0;padding-left:18px;display:grid;gap:6px}
-.shop-setup code{background:#f1f5fa;border:1px solid #e2e9f2;border-radius:6px;padding:1px 6px;font-size:12px}
-.shop-lock{display:flex;align-items:center;gap:6px;font-weight:700;color:#0f766e !important}
 .shop-empty{display:grid;justify-items:center;text-align:center;gap:6px;padding:34px 20px;color:#6a7c95}
 .shop-empty h2{margin:0;font-size:18px;color:#12295b}
 .shop-empty p{margin:0;font-size:13px;max-width:420px}
@@ -979,7 +972,7 @@ a.button{text-decoration:none}
 .parent-page .shop-page{padding-bottom:96px}
 .parent-page .shop-hero{padding:18px}
 .parent-page .shop-hero h1{font-size:22px}
-@media (max-width:560px){.shop-grid{grid-template-columns:1fr}.shop-setup{flex-direction:column}}
+@media (max-width:560px){.shop-grid{grid-template-columns:1fr}}
 
 /* Parent app logins and invites */
 .family-logins{display:grid;gap:8px}
