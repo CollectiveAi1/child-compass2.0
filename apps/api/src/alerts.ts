@@ -14,8 +14,8 @@ export interface AlertMessage { subject: string; text: string }
 
 export interface AdminAlerts {
   recipients: string[];
-  /** Sends one alert. May throw; callers use sendAlert, which never does. */
-  send(message: AlertMessage): Promise<void>;
+  /** Sends one alert, to `to` when given, otherwise to the recipients. May throw; callers use sendAlert, which never does. */
+  send(message: AlertMessage, to?: string[]): Promise<void>;
 }
 
 export interface SmtpSettings { host: string; port: number; user?: string; pass?: string; from: string }
@@ -60,7 +60,7 @@ export function createAlertsFromEnv(env: NodeJS.ProcessEnv = process.env, makeSe
     return undefined;
   }
   const send = makeSender({ host: host!, port, from: from!, user: env.COMPASS_SMTP_USER?.trim() || undefined, pass: env.COMPASS_SMTP_PASS || undefined });
-  return { recipients, send: message => send({ ...message, from: from!, to: recipients }) };
+  return { recipients, send: (message, to) => send({ ...message, from: from!, to: to?.length ? to : recipients }) };
 }
 
 /**
@@ -68,20 +68,35 @@ export function createAlertsFromEnv(env: NodeJS.ProcessEnv = process.env, makeSe
  * longer than timeoutMs, so an alert can't hold up or undo opening a center.
  */
 export async function sendAlert(alerts: AdminAlerts | undefined, message: AlertMessage, timeoutMs = 4000): Promise<boolean> {
-  if (!alerts) return false;
+  return (await trySendAlert(alerts, message, undefined, timeoutMs)).sent;
+}
+
+/** sendAlert, with the reason when it didn't go. */
+export async function trySendAlert(alerts: AdminAlerts | undefined, message: AlertMessage, to?: string[], timeoutMs = 4000): Promise<{ sent: boolean; error?: string }> {
+  if (!alerts) return { sent: false, error: 'Admin alerts are not set up on this server.' };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      alerts.send(message),
+      alerts.send(message, to),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs); }),
     ]);
-    return true;
+    return { sent: true };
   } catch (error) {
-    console.error(`Admin alert "${message.subject}" was not sent:`, error instanceof Error ? error.message : error);
-    return false;
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Admin alert "${message.subject}" was not sent:`, reason);
+    return { sent: false, error: reason.slice(0, 300) };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** A sample new-center alert, marked as a test, for checking the email settings. */
+export function testAlert(appUrl: string, timeZone?: string): AlertMessage {
+  const sample = newCenterAlert({
+    centerName: 'Sample Learning Center', plan: 'essentials', directorName: 'Sample Director', directorEmail: 'director@example.com',
+    at: new Date(), timeZone, login: { sent: true }, appUrl,
+  });
+  return { subject: `TEST: ${sample.subject}`, text: `This is a test of the Child Care Compass new-center alert. No center signed up.\n\n${sample.text}` };
 }
 
 /** One line of text from a value that came from Square (no line breaks). */
