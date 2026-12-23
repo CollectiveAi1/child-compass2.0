@@ -5,7 +5,7 @@ import { AppShell, type ShellNotification } from '../components/AppShell';
 import { FileCabinet } from '../components/FileCabinet';
 import { ShopTab } from '../components/ShopTab';
 import { ErrorScreen, LoadingScreen } from '../components/ui';
-import { useDashboard } from '../hooks/useCompass';
+import { useDashboard, useShopOpen } from '../hooks/useCompass';
 import { useSession } from '../lib/session';
 import { DashboardTab, type QuickAction } from './admin/Dashboard';
 import { EnrollmentTab } from './admin/Enrollment';
@@ -63,6 +63,7 @@ export function AdminPortal() {
   const clear = useSession(state => state.clear);
   const [active, setActive] = useState('dashboard');
   const [intent, setIntent] = useState<string | null>(null);
+  const shopOpen = useShopOpen();
   if (!data) return isError ? <ErrorScreen onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
 
   const handleAction = (action: QuickAction) => {
@@ -85,6 +86,8 @@ export function AdminPortal() {
   // The Subscription tab appears once the center has a plan or the server sells them.
   const nav = navigation
     .filter(item => item.id !== 'subscription' || subscription || data.plansAvailable)
+    // The Shop appears only once a Thinkific store is connected.
+    .filter(item => item.id !== 'shop' || shopOpen)
     .map(item => item.id === 'communications' && messageBadge ? { ...item, badge: messageBadge }
       : item.id === 'training' && !includes(data, 'training') ? { ...item, tag: 'Pro' } : item);
   const openPlans = () => { setActive('subscription'); setIntent(null); };
@@ -114,7 +117,7 @@ export function AdminPortal() {
       {active === 'licensing' ? <LicensingTab data={data} onUpgrade={openPlans}/> : null}
       {active === 'reports' ? <ReportsTab data={data} onUpgrade={openPlans}/> : null}
       {active === 'training' ? <TrainingTab data={data} onUpgrade={openPlans}/> : null}
-      {active === 'shop' ? <ShopTab centerName={data.center.name} isAdmin/> : null}
+      {active === 'shop' && shopOpen ? <ShopTab centerName={data.center.name} isAdmin/> : null}
       {active === 'subscription' ? <SubscriptionTab/> : null}
       {active === 'settings' ? <SettingsTab data={data}/> : null}
     </main>

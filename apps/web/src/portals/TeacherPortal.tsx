@@ -6,7 +6,7 @@ import { formatMinutes, nextAttendanceStatus, timeEntryMinutes, weekMondayOf } f
 import { AppShell } from '../components/AppShell';
 import { ShopTab } from '../components/ShopTab';
 import { Avatar, Button, ErrorScreen, LoadingScreen, Modal, spring } from '../components/ui';
-import { useActivity, useAttendance, useClockIn, useClockOut, useDashboard, useMarkThreadRead, useMessage } from '../hooks/useCompass';
+import { useActivity, useAttendance, useClockIn, useClockOut, useDashboard, useMarkThreadRead, useMessage, useShopOpen } from '../hooks/useCompass';
 import { FileCabinet, FileList } from '../components/FileCabinet';
 import { firstName } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -95,11 +95,12 @@ export function TeacherPortal() {
   const thread = data && activeChild ? data.messages.filter(item => item.childId === activeChild.id) : [];
   // Opening a conversation clears its unread badge everywhere.
   useMarkThreadRead(active === 'messages' ? thread : undefined, user.id);
+  const shopOpen = useShopOpen();
   if (!data) return isError ? <ErrorScreen message={lockedMessage(error)} onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
   const move = async (child: Child) => { if (child.attendanceStatus === 'present') return setHandover(child); await attendance.mutateAsync({ childId: child.id, status: nextAttendanceStatus(child.attendanceStatus) }); chime(); };
   const room = data.classrooms[0]; const ratio = Math.ceil(data.stats.present / Math.max(data.stats.staffOnSite, 1));
   const unreadFor = (childId: string) => data.messages.filter(item => item.childId === childId && item.senderId !== user.id && !item.readBy.includes(user.id)).length;
-  const navigation = nav.map(item => item.id === 'messages' ? { ...item, badge: data.stats.unreadMessages } : item);
+  const navigation = nav.filter(item => item.id !== 'shop' || shopOpen).map(item => item.id === 'messages' ? { ...item, badge: data.stats.unreadMessages } : item);
   const notifications = data.messages
     .filter(item => item.senderId !== user.id && !item.readBy.includes(user.id))
     .map(item => { const child = data.children.find(entry => entry.id === item.childId); return { id: item.id, title: `Message from ${child ? `${child.firstName}’s` : 'a'} family`, detail: item.body, tone: 'info' as const }; });
@@ -121,7 +122,7 @@ export function TeacherPortal() {
 
       {active === 'files' ? <FileCabinet data={data} title="Files" subtitle="Download what the center shares with you, and share your own files with families, your team or the director." className="teacher-files"/> : null}
 
-      {active === 'shop' ? <ShopTab centerName={data.center.name}/> : null}
+      {active === 'shop' && shopOpen ? <ShopTab centerName={data.center.name}/> : null}
     </main>
     <AnimatePresence>{quick ? <QuickLog children={data.children} onClose={() => setQuick(false)}/> : null}{handover ? <HandoverModal child={handover} onClose={() => setHandover(null)}/> : null}</AnimatePresence>
   </AppShell>;
