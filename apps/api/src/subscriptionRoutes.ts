@@ -2,7 +2,8 @@ import express, { type Express, type Request, type Response } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { CenterSubscription, PlanId, PlanOffer, SubscriptionView, User } from '@compass/shared';
-import { PLAN_ORDER, PLANS, childLimitFor, subscriptionLock } from '@compass/shared';
+import { PLAN_ORDER, PLANS, subscriptionLock } from '@compass/shared';
+import { currentAccess } from './planAccess';
 import { allow, authenticate, type AuthRequest } from './auth';
 import { asyncRoute, initials, uid, type AccountContext } from './accounts';
 import { IdentityError } from './identity';
@@ -214,7 +215,7 @@ function subscriptionErrors(error: unknown, res: Response) {
 export function registerSubscriptionRoutes(app: Express, accounts: AccountContext, service: SubscriptionService | undefined, broadcast: (event: string, payload: unknown) => void) {
   const view = (): SubscriptionView => {
     const center = store().center;
-    const limit = childLimitFor(center);
+    const limit = currentAccess().childLimit;
     const lock = subscriptionLock(center.subscription);
     return {
       available: Boolean(service), plans: planOffers(service), enrolled: store().children.length,
@@ -351,11 +352,11 @@ export function lockedCenterGuard(roleOf: (req: Request) => string | undefined) 
 
 /** 409 when adding `adding` children would pass the plan's limit. */
 export function overChildLimit(adding: number): string | undefined {
-  const limit = childLimitFor(store().center);
+  const { childLimit: limit, plan } = currentAccess();
   if (limit === undefined) return undefined;
   const enrolled = store().children.length;
   if (enrolled + adding <= limit) return undefined;
-  const plan = store().center.subscription!.plan;
+  if (!plan) return `Centers without a plan can enroll up to ${limit} children and you have ${enrolled}. Choose a plan in Subscription to enroll more.`;
   return plan === 'essentials'
     ? `Your Essentials plan covers up to ${limit} enrolled children and you have ${enrolled}. Upgrade to Professional in Subscription to enroll more.`
     : `Your plan covers up to ${limit} enrolled children and you have ${enrolled}. Contact support to go past ${limit}.`;

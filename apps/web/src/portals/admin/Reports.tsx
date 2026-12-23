@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { CalendarCheck, CalendarRange, Download, Eye, FileHeart, FileText, GraduationCap, HandCoins, LockKeyhole, Printer, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
+import { BarChart3, CalendarCheck, CalendarRange, Download, Eye, FileHeart, FileText, GraduationCap, HandCoins, Printer, UserPlus, Users, UtensilsCrossed } from 'lucide-react';
 import type { DashboardData } from '@compass/shared';
-import { ADVANCED_REPORTS, hasAdvancedReporting } from '@compass/shared';
+import { ADVANCED_REPORT_LIST } from '@compass/shared';
 import { Button } from '../../components/ui';
 import { downloadCsv, printReport, type ReportTable } from '../../lib/reports';
 import { cacfpReport, dailyAttendanceReport, enrollmentReport, financialReport, medicalReport, rosterReport, staffReport, weeklyAttendanceReport } from './reportDefs';
 import { DocumentVault, ReportPreviewModal } from './DocumentVault';
 import { SectionHead, todayIso } from './common';
+import { AdvancedReportActions, includes } from './planAccess';
 
 interface ReportDef {
   id: string;
@@ -25,13 +26,13 @@ const REPORTS: ReportDef[] = [
   { id: 'medical', name: 'Medical Records Summary', description: 'Allergies, conditions, physicians, immunizations, and emergency contacts.', icon: FileHeart, tone: 'red', build: data => medicalReport(data) },
   { id: 'enrollment', name: 'Enrollment Applications', description: 'The full pipeline from inquiry to enrolled.', icon: UserPlus, tone: 'amber', build: data => enrollmentReport(data) },
   { id: 'staff', name: 'Staff Roster & Credentials', description: 'Team roster with credential expirations for licensing visits.', icon: GraduationCap, tone: 'green', build: data => staffReport(data) },
-  { id: 'financial', name: 'Financial Report', description: 'All invoices with payment status, methods, and totals.', icon: HandCoins, tone: 'navy', build: data => financialReport(data) },
-  { id: 'cacfp', name: 'CACFP Meal Counts', description: 'Daily meal counts formatted for food-program claims.', icon: UtensilsCrossed, tone: 'teal', build: data => cacfpReport(data) },
+  { id: 'financial', name: 'Tuition Payments & Balances', description: 'Every invoice with payment status, method, and what is still outstanding.', icon: HandCoins, tone: 'navy', build: data => financialReport(data) },
+  { id: 'cacfp', name: 'Meal Count Records', description: 'Daily CACFP meal counts formatted for food-program claims.', icon: UtensilsCrossed, tone: 'teal', build: data => cacfpReport(data) },
 ];
 
 export function ReportsTab({ data, onUpgrade }: { data: DashboardData; onUpgrade?: () => void }) {
-  // Financial and CACFP reports come with Professional; centers with no plan keep every report.
-  const advanced = hasAdvancedReporting(data.center);
+  // Every plan has the standard reports; Professional adds the advanced ones, which the server builds.
+  const advanced = includes(data, 'advanced_reports');
   const [date, setDate] = useState(todayIso());
   const [preview, setPreview] = useState<ReportTable | null>(null);
 
@@ -44,14 +45,21 @@ export function ReportsTab({ data, onUpgrade }: { data: DashboardData; onUpgrade
       <span className={`report-icon tone-${tone}`}><Icon/></span>
       <h3>{name}</h3>
       <p>{description}{needsDate ? ` Uses the selected date (${new Date(`${date}T12:00:00`).toLocaleDateString()}).` : ''}</p>
-      {!advanced && ADVANCED_REPORTS.includes(id) ? <div className="report-actions">
-        <span className="pill pill-info"><LockKeyhole size={12}/> Professional</span>
-        {onUpgrade ? <Button className="button-ghost button-compact" onClick={onUpgrade}>See plans</Button> : null}
-      </div> : <div className="report-actions">
+      <div className="report-actions">
         <Button className="button-ghost button-compact" onClick={() => setPreview(build(data, date))}><Eye size={14}/> Preview</Button>
         <Button className="button-soft button-compact" onClick={() => printReport(build(data, date), data.center.name)}><Printer size={14}/> Print</Button>
         <Button className="button-teal button-compact" onClick={() => downloadCsv(id, build(data, date))}><Download size={14}/> CSV</Button>
-      </div>}
+      </div>
+    </article>)}</section>
+
+    <SectionHead title="Advanced Reports" subtitle={advanced ? 'Trends, collections, utilization and compliance across your whole center.' : 'Trends, collections, utilization and compliance reports come with the Professional plan.'}>
+      {!advanced && onUpgrade ? <Button className="button-primary" onClick={onUpgrade}>Upgrade to Professional</Button> : null}
+    </SectionHead>
+    <section className="report-grid">{ADVANCED_REPORT_LIST.map(({ id, name, description }) => <article className="panel report-card" key={id}>
+      <span className="report-icon tone-navy"><BarChart3/></span>
+      <h3>{name}</h3>
+      <p>{description}</p>
+      <AdvancedReportActions reportId={id} data={data} onPreview={setPreview} onUpgrade={onUpgrade}/>
     </article>)}</section>
 
     <DocumentVault data={data}/>

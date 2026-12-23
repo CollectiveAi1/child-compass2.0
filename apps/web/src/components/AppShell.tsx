@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bell, ChevronDown, Headphones, LogOut, Menu, School } from 'lucide-react';
+import type { SupportContact } from '@compass/shared';
 import { Logo, Avatar, IconButton } from './ui';
 import { roleLabel } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -21,9 +22,17 @@ interface AppShellProps {
   centerName?: string;
   centerDetail?: string;
   notifications?: ShellNotification[];
+  /** Where Contact Support writes to, and whether the center has priority support. */
+  support?: SupportContact;
 }
 
-export function AppShell({ children, navigation, active, onNavigate, mobile = false, title, centerName = 'Bright Path Learning Center', centerDetail, notifications = [] }: AppShellProps) {
+/** A mail to support, marked priority for Professional centers so it is answered first. */
+export function supportMailto(support: SupportContact | undefined, centerName: string): string {
+  const subject = `${support?.priority ? 'PRIORITY · ' : ''}Support request from ${centerName}`;
+  return `mailto:${support?.email ?? 'support@childcompass.app'}?subject=${encodeURIComponent(subject)}`;
+}
+
+export function AppShell({ children, navigation, active, onNavigate, mobile = false, title, centerName = 'Bright Path Learning Center', centerDetail, notifications = [], support }: AppShellProps) {
   const user = useSession(state => state.user)!;
   const clear = useSession(state => state.clear);
   const [collapsed, setCollapsed] = useState(false);
@@ -41,7 +50,7 @@ export function AppShell({ children, navigation, active, onNavigate, mobile = fa
     {mobile ? null : <aside className="sidebar">
       <Logo />
       <nav aria-label="Main navigation">{navigation.map(item => <button key={item.id} className={active === item.id ? 'active' : ''} onClick={() => onNavigate(item.id)}>{item.icon}<span>{item.label}</span>{item.tag ? <em className="nav-tag">{item.tag}</em> : null}{item.badge ? <b className="nav-badge">{item.badge}</b> : null}</button>)}</nav>
-      <div className="sidebar-help"><span><Headphones size={20}/></span><b>Need Help?</b><p>We’re here to help.</p><a href="mailto:support@childcompass.app?subject=Support%20request%20from%20Bright%20Path">Contact Support</a></div>
+      <div className="sidebar-help"><span><Headphones size={20}/></span><b>{support?.priority ? 'Priority support' : 'Need Help?'}</b><p>{support?.priority ? 'Requests from Professional centers are marked priority.' : 'We’re here to help by email.'}</p><a href={supportMailto(support, centerName)}>Contact Support</a></div>
       <button className="logout-link" onClick={clear}><LogOut size={17}/> <span>Sign out</span></button>
     </aside>}
     <div className="shell-main">

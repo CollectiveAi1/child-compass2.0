@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { AlertTriangle, CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Download, Eye, FileBarChart2, FileHeart, FileText, Flame, GraduationCap, HeartPulse, LayoutDashboard, MessagesSquare, Printer, ScrollText, ShieldAlert, ShieldCheck, Siren, Trash2, Users, Wrench } from 'lucide-react';
-import type { ComplianceCheck, DashboardData } from '@compass/shared';
+import type { AdvancedReportId, ComplianceCheck, DashboardData } from '@compass/shared';
 import { Button, IconButton } from '../../components/ui';
 import { useDeleteEvent, useUpdateComplianceCheck } from '../../hooks/useCompass';
 import { downloadCsv, printReport, type ReportTable } from '../../lib/reports';
 import { daysUntil, fmtShortDate, presentCountOn, roomName, SectionHead, StatCard, todayIso } from './common';
-import { childComplianceReport, childComplianceRows, complianceSummaryReport, DRILL_CADENCE, drillsReport, drillStatus, INSPECTION_TYPE_LABEL, inspectionsReport, staffComplianceReport, staffComplianceRows, violationsReport } from './licensingReports';
+import { childComplianceRows, DRILL_CADENCE, drillsReport, drillStatus, INSPECTION_TYPE_LABEL, inspectionsReport, staffComplianceRows, violationsReport } from './licensingReports';
+import { AdvancedReportActions } from './planAccess';
 import { ActionsSection, ComplaintsSection, DrillsSection, InspectionsSection, ViolationsSection } from './LicensingOps';
 import { DocumentVault, ReportPreviewModal } from './DocumentVault';
 import { EventModal } from './EventModal';
@@ -120,16 +121,26 @@ function CalendarSection({ data }: { data: DashboardData }) {
   </>;
 }
 
-const LICENSING_REPORTS: { id: string; name: string; description: string; icon: typeof FileText; tone: string; build: (data: DashboardData) => ReportTable }[] = [
-  { id: 'compliance-summary', name: 'Compliance Summary', description: 'One-page standing across every licensing area — perfect for board packets.', icon: ShieldCheck, tone: 'navy', build: complianceSummaryReport },
+// Licensing documentation comes with every plan; the readiness and compliance
+// reports are Professional's advanced reports, built by the server.
+const LICENSING_REPORTS: ({ id: string; name: string; description: string; icon: typeof FileText; tone: string } & ({ build: (data: DashboardData) => ReportTable; advanced?: undefined } | { advanced: AdvancedReportId; build?: undefined }))[] = [
+  { id: 'compliance-summary', name: 'Licensing Readiness', description: 'One-page standing across every licensing area — perfect for board packets.', icon: ShieldCheck, tone: 'navy', advanced: 'licensing-readiness' },
   { id: 'inspection-history', name: 'Inspection History', description: 'Every licensing visit with results and findings.', icon: ScrollText, tone: 'blue', build: inspectionsReport },
   { id: 'violations-actions', name: 'Violations & Corrective Actions', description: 'Citations paired with their fixes, owners, and due dates.', icon: ShieldAlert, tone: 'red', build: violationsReport },
   { id: 'drill-log', name: 'Emergency Drill Log', description: 'The full drill record formatted for licensing review.', icon: Flame, tone: 'amber', build: drillsReport },
-  { id: 'staff-compliance', name: 'Staff Compliance', description: 'Credential status and expirations for every team member.', icon: GraduationCap, tone: 'green', build: staffComplianceReport },
-  { id: 'child-compliance', name: 'Child File Compliance', description: 'Immunizations, contacts, and physicals on file per child.', icon: FileHeart, tone: 'purple', build: childComplianceReport },
+  { id: 'staff-compliance', name: 'Staff Compliance', description: 'Credential status and expirations for every team member.', icon: GraduationCap, tone: 'green', advanced: 'staff-compliance' },
+  { id: 'child-compliance', name: 'Child File Compliance', description: 'Immunizations, contacts, and physicals on file per child.', icon: FileHeart, tone: 'purple', advanced: 'child-files' },
 ];
 
-export function LicensingTab({ data }: { data: DashboardData }) {
+function LocalReportActions({ report, data, onPreview }: { report: { id: string; build: (data: DashboardData) => ReportTable }; data: DashboardData; onPreview: (table: ReportTable) => void }) {
+  return <div className="report-actions">
+    <Button className="button-ghost button-compact" onClick={() => onPreview(report.build(data))}><Eye size={14}/> Preview</Button>
+    <Button className="button-soft button-compact" onClick={() => printReport(report.build(data), data.center.name)}><Printer size={14}/> Print</Button>
+    <Button className="button-teal button-compact" onClick={() => downloadCsv(report.id, report.build(data))}><Download size={14}/> CSV</Button>
+  </div>;
+}
+
+export function LicensingTab({ data, onUpgrade }: { data: DashboardData; onUpgrade?: () => void }) {
   const [section, setSection] = useState('dashboard');
   const [preview, setPreview] = useState<ReportTable | null>(null);
 
@@ -152,8 +163,7 @@ export function LicensingTab({ data }: { data: DashboardData }) {
 
   return <>
     <SectionHead title="Licensing Compliance" subtitle={`License ${data.center.license} · Everything your licensing specialist will ask for, in one place.`}>
-      <Button className="button-soft" onClick={() => printReport(complianceSummaryReport(data), data.center.name)}><Printer size={16}/> Print summary</Button>
-      <Button className="button-soft" onClick={() => downloadCsv('compliance-summary', complianceSummaryReport(data))}><Download size={16}/> CSV</Button>
+      <AdvancedReportActions reportId="licensing-readiness" data={data} onPreview={setPreview} onUpgrade={onUpgrade} compact={false}/>
     </SectionHead>
 
     <nav className="licensing-subnav" aria-label="Licensing sections">{SECTIONS.map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? 'active' : ''} onClick={() => setSection(id)}><Icon size={15}/>{label}</button>)}</nav>
@@ -200,8 +210,7 @@ export function LicensingTab({ data }: { data: DashboardData }) {
 
     {section === 'staff' ? <>
       <SectionHead title="Staff Compliance" subtitle="Credentials, expirations, and files — what licensing checks first.">
-        <Button className="button-soft" onClick={() => printReport(staffComplianceReport(data), data.center.name)}><Printer size={16}/> Print</Button>
-        <Button className="button-soft" onClick={() => downloadCsv('staff-compliance', staffComplianceReport(data))}><Download size={16}/> CSV</Button>
+        <AdvancedReportActions reportId="staff-compliance" data={data} onPreview={setPreview} onUpgrade={onUpgrade} compact={false}/>
       </SectionHead>
       <article className="panel table-panel">
         <header><h2>Team standing</h2><span className="muted-count">{staffComplianceRows(data).filter(row => row.status === 'compliant').length} / {data.staff.length} fully compliant</span></header>
@@ -219,8 +228,7 @@ export function LicensingTab({ data }: { data: DashboardData }) {
 
     {section === 'children' ? <>
       <SectionHead title="Child Compliance" subtitle="Every child file audit-ready: immunizations, contacts, physicals.">
-        <Button className="button-soft" onClick={() => printReport(childComplianceReport(data), data.center.name)}><Printer size={16}/> Print</Button>
-        <Button className="button-soft" onClick={() => downloadCsv('child-compliance', childComplianceReport(data))}><Download size={16}/> CSV</Button>
+        <AdvancedReportActions reportId="child-files" data={data} onPreview={setPreview} onUpgrade={onUpgrade} compact={false}/>
       </SectionHead>
       <article className="panel table-panel">
         <header><h2>File audit</h2><span className="muted-count">{childComplianceRows(data).filter(row => row.status === 'compliant').length} / {data.children.length} complete</span></header>
@@ -279,16 +287,12 @@ export function LicensingTab({ data }: { data: DashboardData }) {
 
     {section === 'reports' ? <>
       <SectionHead title="Licensing Reports" subtitle="Preview, print, or download the records your licensing specialist asks for."/>
-      <section className="report-grid">{LICENSING_REPORTS.map(({ id, name, description, icon: Icon, tone, build }) => <article className="panel report-card" key={id}>
-        <span className={`report-icon tone-${tone}`}><Icon/></span>
-        <h3>{name}</h3>
-        <p>{description}</p>
-        <div className="report-actions">
-          <Button className="button-ghost button-compact" onClick={() => setPreview(build(data))}><Eye size={14}/> Preview</Button>
-          <Button className="button-soft button-compact" onClick={() => printReport(build(data), data.center.name)}><Printer size={14}/> Print</Button>
-          <Button className="button-teal button-compact" onClick={() => downloadCsv(id, build(data))}><Download size={14}/> CSV</Button>
-        </div>
-      </article>)}</section>
+      <section className="report-grid">{LICENSING_REPORTS.map(report => { const Icon = report.icon; return <article className="panel report-card" key={report.id}>
+        <span className={`report-icon tone-${report.tone}`}><Icon/></span>
+        <h3>{report.name}</h3>
+        <p>{report.description}</p>
+        {report.advanced ? <AdvancedReportActions reportId={report.advanced} data={data} onPreview={setPreview} onUpgrade={onUpgrade}/> : <LocalReportActions report={report} data={data} onPreview={setPreview}/>}
+      </article>; })}</section>
     </> : null}
 
     {preview ? <ReportPreviewModal table={preview} centerName={data.center.name} onClose={() => setPreview(null)}/> : null}

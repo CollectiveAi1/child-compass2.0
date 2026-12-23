@@ -2,7 +2,8 @@ import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
 import type { Activity, AttendanceStatus, CenterEvent, Child, Classroom, Complaint, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
-import { subscriptionLock, weekMondayOf } from '@compass/shared';
+import { buildAdvancedReport, isAdvancedReport, subscriptionLock, weekMondayOf, type TrainingView } from '@compass/shared';
+import { currentAccess, requireFeature, supportContact } from './planAccess';
 import { allow, authenticate, bearerToken, centerScope, roleFromToken, type AuthRequest } from './auth';
 import { store, today } from './store';
 import { createThinkificShop, type ShopService } from './thinkific';
@@ -167,6 +168,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
     ...(payments && user.role !== 'teacher' ? { payments: payments.info } : {}),
     ...(lock ? { lock } : {}),
     ...(isAdmin && plansAvailable ? { plansAvailable: true } : {}),
+    access: currentAccess(), support: supportContact(),
     inspections: isAdmin ? data.inspections : [], complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [], correctiveActions: isAdmin ? data.correctiveActions : [],
     drills: isAdmin ? data.drills : [], complianceChecks: isAdmin ? data.complianceChecks : [],
@@ -260,6 +262,30 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     }
     return res.json(scopedDashboard(req.user!, files, payments, Boolean(subscriptions)));
   });
+
+  // Professional's advanced reports, built here so other plans never receive them.
+  app.get('/api/reports/:reportId', authenticate, allow('admin'), (req: AuthRequest, res, next) => {
+    if (!isAdvancedReport(String(req.params.reportId))) return res.status(404).json({ error: 'not_found', message: 'There is no report by that name.' });
+    return next();
+  }, requireFeature('advanced_reports'), (req: AuthRequest, res) => {
+    const data = store();
+    const reportId = String(req.params.reportId);
+    if (!isAdvancedReport(reportId)) return res.status(404).json({ error: 'not_found', message: 'There is no report by that name.' });
+    return res.json(buildAdvancedReport(reportId, { ...data, staff: data.users.filter(user => user.role !== 'parent') }));
+  });
+
+  // Professional's training resources: the files in the storage bucket's
+  // training folder, each with a five-minute download link.
+  app.get('/api/training', authenticate, allow('admin'), requireFeature('training'), asyncRoute(async (_req: AuthRequest, res) => {
+    if (!files?.list) return res.json({ storage: false, resources: [] } satisfies TrainingView);
+    const listed = await files.list('training');
+    const resources = await Promise.all(listed.map(async item => ({
+      name: item.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim(),
+      fileName: item.name, size: item.size,
+      url: await files.downloadUrl(`training/${item.name}`, item.name),
+    })));
+    return res.json({ storage: true, resources } satisfies TrainingView);
+  }));
 
   // Thinkific storefront for every portal. Only admins may bypass the cache.
   app.get('/api/shop', authenticate, async (req: AuthRequest, res) => {

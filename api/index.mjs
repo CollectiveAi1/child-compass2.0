@@ -5,31 +5,337 @@ import express2 from "express";
 import cors from "cors";
 import { z as z4 } from "zod";
 
+// packages/shared/src/reports.ts
+var ADVANCED_REPORT_LIST = [
+  { id: "attendance-summary", name: "Monthly & Annual Attendance", description: "Days present per child for each month of the year, with yearly totals." },
+  { id: "financial-performance", name: "Financial Performance", description: "Billed, collected and outstanding tuition by month, with the collection rate." },
+  { id: "unpaid-balances", name: "Tuition Collections & Unpaid Balances", description: "Every family with an open balance, what is overdue and since when." },
+  { id: "enrollment-trends", name: "Enrollment Trends", description: "Applications by month and stage, and children who started each month." },
+  { id: "classroom-utilization", name: "Classroom Capacity & Utilization", description: "Enrolled and average daily attendance against each room\u2019s capacity." },
+  { id: "staff-compliance", name: "Staff Credentials & Compliance", description: "Every credential on file, what has expired and what expires in 30 days." },
+  { id: "cacfp-detailed", name: "Detailed CACFP Report", description: "Meals by month and type, average daily participation, and claim status." },
+  { id: "licensing-readiness", name: "Licensing Readiness", description: "Inspections, violations, corrective actions, drills, staff and child files in one review." },
+  { id: "child-files", name: "Child File Compliance", description: "Immunizations, emergency contacts and physicals on file for every child." },
+  { id: "management-summary", name: "Management Performance Summary", description: "Enrollment, attendance, collections, compliance and food program at a glance." }
+];
+var ADVANCED_REPORTS = ADVANCED_REPORT_LIST.map((report) => report.id);
+var isAdvancedReport = (id) => ADVANCED_REPORTS.includes(id);
+function reportDate(iso) {
+  return (/* @__PURE__ */ new Date(`${iso.slice(0, 10)}T12:00:00Z`)).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+function monthLabel(month) {
+  return (/* @__PURE__ */ new Date(`${month}-15T12:00:00Z`)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+function daysFromToday(iso, now = /* @__PURE__ */ new Date()) {
+  return Math.ceil(((/* @__PURE__ */ new Date(`${iso.slice(0, 10)}T12:00:00`)).getTime() - now.getTime()) / 864e5);
+}
+var isoDay = (now) => now.toISOString().slice(0, 10);
+var percent = (part, whole) => whole ? `${Math.round(part / whole * 100)}%` : "\u2014";
+var childName = (child) => `${child.firstName} ${child.lastName}`;
+var roomOf = (data, id) => data.classrooms.find((room) => room.id === id)?.name ?? "\u2014";
+var DRILL_CADENCE = {
+  fire: { label: "Fire", everyDays: 31 },
+  tornado: { label: "Tornado", everyDays: 92 },
+  lockdown: { label: "Lockdown", everyDays: 92 },
+  evacuation: { label: "Evacuation", everyDays: 183 }
+};
+var INSPECTION_TYPE_LABEL = { annual: "Annual", renewal: "Renewal", monitoring: "Monitoring", follow_up: "Follow-up", complaint: "Complaint" };
+function drillStatus(data, type, now = /* @__PURE__ */ new Date()) {
+  const last = data.drills.filter((drill) => drill.type === type).map((drill) => drill.date).sort().at(-1);
+  if (!last) return { dueIn: 0, overdue: true };
+  const dueIn = DRILL_CADENCE[type].everyDays + daysFromToday(last, now);
+  return { last, dueIn, overdue: dueIn < 0 };
+}
+function staffComplianceRows(data, now = /* @__PURE__ */ new Date()) {
+  return data.staff.map((member) => {
+    const credentials = member.credentials ?? [];
+    const expired = credentials.filter((credential) => daysFromToday(credential.expires, now) < 0);
+    const expiring = credentials.filter((credential) => daysFromToday(credential.expires, now) >= 0 && daysFromToday(credential.expires, now) <= 30);
+    const status = expired.length ? "action_needed" : expiring.length ? "expiring" : "compliant";
+    return { member, credentials, expired, expiring, status };
+  });
+}
+function childComplianceRows(data) {
+  return data.children.map((child) => {
+    const medical = child.medical;
+    const immunizationsOk = !!medical?.immunizations.length && medical.immunizations.every((shot) => shot.status === "complete");
+    const contactsOk = (medical?.emergencyContacts.length ?? 0) >= 1;
+    const physicalOk = !!medical?.lastPhysical;
+    const status = immunizationsOk && contactsOk && physicalOk ? "compliant" : "action_needed";
+    return { child, immunizationsOk, contactsOk, physicalOk, status };
+  });
+}
+function attendanceSummary(data, now) {
+  const year = String(now.getUTCFullYear());
+  const months = [...new Set(data.attendanceLog.filter((entry) => entry.date.startsWith(year)).map((entry) => entry.date.slice(0, 7)))].sort();
+  const present = (childId, month) => data.attendanceLog.filter((entry) => entry.childId === childId && entry.status === "present" && entry.date.startsWith(month)).length;
+  const rows = [...data.children].sort((a, b) => roomOf(data, a.classroomId).localeCompare(roomOf(data, b.classroomId)) || a.lastName.localeCompare(b.lastName)).map((child) => {
+    const byMonth = months.map((month) => present(child.id, month));
+    return [childName(child), roomOf(data, child.classroomId), ...byMonth, byMonth.reduce((sum, days) => sum + days, 0)];
+  });
+  const openDays = new Set(data.attendanceLog.filter((entry) => entry.date.startsWith(year)).map((entry) => entry.date)).size;
+  const totalPresent = data.attendanceLog.filter((entry) => entry.date.startsWith(year) && entry.status === "present").length;
+  return {
+    title: "Monthly & Annual Attendance Summary",
+    subtitle: `${year} \xB7 days present per child`,
+    columns: ["Child", "Classroom", ...months.map((month) => monthLabel(month).split(" ")[0].slice(0, 3)), `${year} total`],
+    rows,
+    footer: `${totalPresent} child-days present over ${openDays} days with attendance taken${openDays && data.children.length ? ` \xB7 average ${(totalPresent / openDays).toFixed(1)} children a day` : ""}.`
+  };
+}
+function financialPerformance(data, now) {
+  const today2 = isoDay(now);
+  const months = [...new Set(data.invoices.map((invoice) => invoice.dueDate.slice(0, 7)))].sort();
+  const rows = months.map((month) => {
+    const invoices = data.invoices.filter((invoice) => invoice.dueDate.startsWith(month));
+    const billed2 = invoices.reduce((sum, invoice) => sum + invoice.amount, 0);
+    const collected2 = invoices.filter((invoice) => invoice.status === "paid").reduce((sum, invoice) => sum + invoice.amount, 0);
+    const overdue = invoices.filter((invoice) => invoice.status !== "paid" && invoice.dueDate < today2).reduce((sum, invoice) => sum + invoice.amount, 0);
+    return [monthLabel(month), invoices.length, formatMoney(billed2), formatMoney(collected2), formatMoney(billed2 - collected2), formatMoney(overdue), percent(collected2, billed2)];
+  });
+  const billed = data.invoices.reduce((sum, invoice) => sum + invoice.amount, 0);
+  const collected = data.invoices.filter((invoice) => invoice.status === "paid").reduce((sum, invoice) => sum + invoice.amount, 0);
+  const methods = /* @__PURE__ */ new Map();
+  for (const invoice of data.invoices.filter((item) => item.status === "paid")) methods.set(invoice.method ?? "Not recorded", (methods.get(invoice.method ?? "Not recorded") ?? 0) + invoice.amount);
+  return {
+    title: "Financial Performance Report",
+    subtitle: `Billed ${formatMoney(billed)} \xB7 Collected ${formatMoney(collected)} \xB7 Collection rate ${percent(collected, billed)}`,
+    columns: ["Month", "Invoices", "Billed", "Collected", "Outstanding", "Overdue", "Collection rate"],
+    rows,
+    footer: methods.size ? `Collected by method: ${[...methods].map(([method, amount]) => `${method} ${formatMoney(amount)}`).join(" \xB7 ")}.` : "No payments recorded yet."
+  };
+}
+function unpaidBalances(data, now) {
+  const today2 = isoDay(now);
+  const open = data.invoices.filter((invoice) => invoice.status !== "paid");
+  const families = /* @__PURE__ */ new Map();
+  for (const invoice of open) families.set(invoice.guardianId, [...families.get(invoice.guardianId) ?? [], invoice]);
+  const rows = [...families.values()].map((invoices) => {
+    const kids = [...new Set(invoices.map((invoice) => data.children.find((child) => child.id === invoice.childId)).filter(Boolean).map((child) => childName(child)))];
+    const guardian = data.children.find((child) => child.id === invoices[0].childId)?.guardianName ?? "\u2014";
+    const unpaid = invoices.reduce((sum, invoice) => sum + invoice.amount, 0);
+    const overdueInvoices = invoices.filter((invoice) => invoice.dueDate < today2);
+    const overdue = overdueInvoices.reduce((sum, invoice) => sum + invoice.amount, 0);
+    const oldest = invoices.map((invoice) => invoice.dueDate).sort()[0];
+    return { unpaid, row: [guardian, kids.join(", ") || "\u2014", invoices.length, formatMoney(unpaid), formatMoney(overdue), reportDate(oldest), overdueInvoices.length ? `${-daysFromToday(oldest, now)} days` : "Not yet due"] };
+  }).sort((a, b) => b.unpaid - a.unpaid);
+  const total = open.reduce((sum, invoice) => sum + invoice.amount, 0);
+  const collected = data.invoices.filter((invoice) => invoice.status === "paid").reduce((sum, invoice) => sum + invoice.amount, 0);
+  return {
+    title: "Tuition Collections & Unpaid Balances",
+    subtitle: `${rows.length} families owe ${formatMoney(total)} \xB7 ${formatMoney(collected)} collected to date`,
+    columns: ["Guardian", "Children", "Open invoices", "Unpaid", "Overdue", "Oldest due date", "Oldest overdue by"],
+    rows: rows.map((item) => item.row),
+    footer: rows.length ? "Largest balances first." : "Every invoice is paid."
+  };
+}
+var STAGES = ["inquiry", "toured", "waitlist", "approved", "enrolled", "declined"];
+function enrollmentTrends(data) {
+  const months = [.../* @__PURE__ */ new Set([
+    ...data.enrollments.map((application) => application.submittedAt.slice(0, 7)),
+    ...data.children.filter((child) => child.enrolledOn).map((child) => child.enrolledOn.slice(0, 7))
+  ])].sort().slice(-12);
+  const rows = months.map((month) => {
+    const applications = data.enrollments.filter((application) => application.submittedAt.startsWith(month));
+    const started = data.children.filter((child) => child.enrolledOn?.startsWith(month)).length;
+    return [monthLabel(month), applications.length, applications.reduce((sum, application) => sum + application.children.length, 0), ...STAGES.map((stage) => applications.filter((application) => application.status === stage).length), started];
+  });
+  const enrolledStage = data.enrollments.filter((application) => application.status === "enrolled").length;
+  return {
+    title: "Enrollment Trends",
+    subtitle: `${data.children.length} children enrolled \xB7 ${data.enrollments.length} family applications on file`,
+    columns: ["Month", "Applications", "Children applied", "Inquiry", "Toured", "Waitlist", "Approved", "Enrolled", "Declined", "Children started"],
+    rows,
+    footer: `Applications that reached enrolled: ${percent(enrolledStage, data.enrollments.length)}. Each application counts in the month it came in, at the stage it is at now. Shows the last 12 months with activity.`
+  };
+}
+function classroomUtilization(data) {
+  const days = [...new Set(data.attendanceLog.map((entry) => entry.date))].sort().slice(-20);
+  const rows = data.classrooms.map((room) => {
+    const kids = data.children.filter((child) => child.classroomId === room.id);
+    const daily = days.map((date) => data.attendanceLog.filter((entry) => entry.date === date && entry.status === "present" && kids.some((child) => child.id === entry.childId)).length);
+    const average = daily.length ? daily.reduce((sum, count) => sum + count, 0) / daily.length : 0;
+    return [room.name, room.ageRange, room.capacity, kids.length, percent(kids.length, room.capacity), Math.max(room.capacity - kids.length, 0), average.toFixed(1), percent(average, room.capacity), daily.length ? Math.max(...daily) : 0, room.ratioLimit ? `1:${room.ratioLimit}` : "\u2014", room.teacherIds.length];
+  });
+  const capacity = data.classrooms.reduce((sum, room) => sum + room.capacity, 0);
+  return {
+    title: "Classroom Capacity & Utilization",
+    subtitle: `${data.children.length} enrolled of ${capacity} classroom spots (${percent(data.children.length, capacity)}) \xB7 licensed capacity ${data.center.capacity}`,
+    columns: ["Classroom", "Ages", "Capacity", "Enrolled", "Enrolled %", "Open spots", "Avg present", "Avg present %", "Peak present", "Ratio", "Teachers"],
+    rows,
+    footer: `Attendance figures use the last ${days.length} days with attendance taken.`
+  };
+}
+function staffCompliance(data, now) {
+  return {
+    title: "Staff Credentials & Compliance",
+    subtitle: "Credentials and expirations for licensing review",
+    columns: ["Team member", "Title", "Hired", "Credentials", "Expired", "Expiring \u226430 days", "Status"],
+    rows: staffComplianceRows(data, now).map(({ member, credentials, expired, expiring, status }) => [member.name, member.title ?? "\u2014", member.hiredOn ? reportDate(member.hiredOn) : "\u2014", credentials.map((credential) => `${credential.name} (exp ${reportDate(credential.expires)})`).join("; ") || "None on file", expired.length, expiring.length, status.replace("_", " ")])
+  };
+}
+var MEALS = ["breakfast", "lunch", "snack"];
+function cacfpDetailed(data) {
+  const months = [.../* @__PURE__ */ new Set([...data.meals.map((meal) => meal.date.slice(0, 7)), ...data.cacfpClaims.map((claim) => claim.month.slice(0, 7))])].sort();
+  const rows = months.map((month) => {
+    const meals = data.meals.filter((meal) => meal.date.startsWith(month));
+    const days = new Set(meals.map((meal) => meal.date)).size;
+    const counts = MEALS.map((type) => meals.filter((meal) => meal.meal === type).reduce((sum, meal) => sum + meal.childCount, 0));
+    const adults = meals.reduce((sum, meal) => sum + meal.adultCount, 0);
+    const childMeals = counts.reduce((sum, count) => sum + count, 0);
+    const claim = data.cacfpClaims.find((item) => item.month.startsWith(month));
+    return [monthLabel(month), days, ...counts, adults, childMeals + adults, days ? (childMeals / days).toFixed(1) : "\u2014", claim ? `${claim.status} \xB7 ${formatMoney(claim.amount)}` : "No claim"];
+  });
+  return {
+    title: "Detailed CACFP Report",
+    subtitle: "Child and Adult Care Food Program meals and claims by month",
+    columns: ["Month", "Days served", "Breakfasts", "Lunches", "Snacks", "Adult meals", "Total meals", "Child meals a day", "Claim"],
+    rows,
+    footer: `${data.meals.reduce((sum, meal) => sum + meal.childCount + meal.adultCount, 0)} meals recorded in all.`
+  };
+}
+function licensingReadiness(data, now) {
+  const today2 = isoDay(now);
+  const openViolations = data.violations.filter((violation) => violation.status === "open").length;
+  const overdueActions = data.correctiveActions.filter((action) => action.status !== "completed" && action.status !== "verified" && action.dueDate < today2).length;
+  const staffIssues = staffComplianceRows(data, now).filter((row) => row.status === "action_needed").length;
+  const expiring = staffComplianceRows(data, now).filter((row) => row.status === "expiring").length;
+  const childIssues = childComplianceRows(data).filter((row) => row.status === "action_needed").length;
+  const drills = Object.keys(DRILL_CADENCE).map((type) => ({ type, ...drillStatus(data, type, now) }));
+  const overdueDrills = drills.filter((drill) => drill.overdue);
+  const checksNeedingAction = data.complianceChecks.filter((check) => check.status !== "compliant").length;
+  const lastInspection = [...data.inspections].filter((inspection) => inspection.status !== "scheduled" && inspection.date <= today2).sort((a, b) => b.date.localeCompare(a.date))[0];
+  const nextInspection = [...data.inspections].filter((inspection) => inspection.status === "scheduled" && inspection.date >= today2).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const openComplaints = data.complaints.filter((complaint) => complaint.status === "open" || complaint.status === "investigating").length;
+  const enrolled = data.children.length;
+  const rows = [
+    ["Inspections", data.inspections.some((inspection) => inspection.status === "failed") ? "Attention" : "Good", `${lastInspection ? `Last: ${INSPECTION_TYPE_LABEL[lastInspection.type] ?? lastInspection.type} on ${reportDate(lastInspection.date)}, ${lastInspection.status.replace("_", " ")}` : "None on record"}${nextInspection ? ` \xB7 next: ${INSPECTION_TYPE_LABEL[nextInspection.type] ?? nextInspection.type} on ${reportDate(nextInspection.date)}` : ""}`],
+    ["Violations", openViolations ? "Attention" : "Clear", `${openViolations} open of ${data.violations.length} cited`],
+    ["Corrective actions", overdueActions ? "Overdue" : "On track", `${overdueActions} past due`],
+    ["Complaints", openComplaints ? "In progress" : "Clear", `${openComplaints} open of ${data.complaints.length} on record`],
+    ["Staff credentials", staffIssues ? "Attention" : expiring ? "Renewals due" : "Compliant", `${staffIssues} with expired credentials \xB7 ${expiring} expiring within 30 days`],
+    ["Child files", childIssues ? "Attention" : "Compliant", `${childIssues} of ${enrolled} files incomplete`],
+    ["Licensed capacity", enrolled > data.center.capacity ? "Over" : "Within", `${enrolled} enrolled \xB7 licensed for ${data.center.capacity}`],
+    ["Emergency drills", overdueDrills.length ? "Overdue" : "Current", drills.map((drill) => `${DRILL_CADENCE[drill.type].label}: ${drill.last ? reportDate(drill.last) : "none"}${drill.overdue ? " (overdue)" : ""}`).join(" \xB7 ")],
+    ["Monitoring & health checks", checksNeedingAction ? "Attention" : "Compliant", `${checksNeedingAction} of ${data.complianceChecks.length} checklist items need action`]
+  ];
+  const ready = rows.filter((row) => ["Good", "Clear", "On track", "Compliant", "Within", "Current"].includes(String(row[1]))).length;
+  return {
+    title: "Licensing Readiness Report",
+    subtitle: `${data.center.name} \xB7 License ${data.center.license} \xB7 ${ready} of ${rows.length} areas ready`,
+    columns: ["Area", "Standing", "Detail"],
+    rows,
+    footer: `Generated ${reportDate(today2)} for licensing and board review.`
+  };
+}
+function childFiles(data) {
+  return {
+    title: "Child File Compliance",
+    subtitle: "Immunizations, emergency contacts, and physicals on file",
+    columns: ["Child", "Classroom", "Immunizations", "Emergency contacts", "Physical on file", "Status"],
+    rows: childComplianceRows(data).map(({ child, immunizationsOk, contactsOk, physicalOk, status }) => [childName(child), roomOf(data, child.classroomId), immunizationsOk ? "Complete" : "Incomplete", contactsOk ? "On file" : "Missing", physicalOk ? reportDate(child.medical.lastPhysical) : "Missing", status.replace("_", " ")]),
+    footer: "Confidential \u2014 store printed copies in a locked file per licensing requirements."
+  };
+}
+function managementSummary(data, now) {
+  const today2 = isoDay(now);
+  const since = (days) => new Date(now.getTime() - days * 864e5).toISOString().slice(0, 10);
+  const capacity = data.classrooms.reduce((sum, room) => sum + room.capacity, 0);
+  const recent = data.attendanceLog.filter((entry) => entry.date >= since(30) && entry.date <= today2);
+  const recentDays = new Set(recent.map((entry) => entry.date)).size;
+  const presentRate = percent(recent.filter((entry) => entry.status === "present").length, recentDays * data.children.length);
+  const billed90 = data.invoices.filter((invoice) => invoice.dueDate >= since(90) && invoice.dueDate <= today2);
+  const billed = billed90.reduce((sum, invoice) => sum + invoice.amount, 0);
+  const collected = billed90.filter((invoice) => invoice.status === "paid").reduce((sum, invoice) => sum + invoice.amount, 0);
+  const overdue = data.invoices.filter((invoice) => invoice.status !== "paid" && invoice.dueDate < today2).reduce((sum, invoice) => sum + invoice.amount, 0);
+  const newApplications = data.enrollments.filter((application) => application.submittedAt.slice(0, 10) >= since(30)).length;
+  const waiting = data.enrollments.filter((application) => ["inquiry", "toured", "waitlist", "approved"].includes(application.status)).length;
+  const staffIssues = staffComplianceRows(data, now).filter((row) => row.status !== "compliant").length;
+  const lastMonth = since(30);
+  const meals = data.meals.filter((meal) => meal.date >= lastMonth).reduce((sum, meal) => sum + meal.childCount + meal.adultCount, 0);
+  return {
+    title: "Management Performance Summary",
+    subtitle: `${data.center.name} \xB7 as of ${reportDate(today2)}`,
+    columns: ["Measure", "Value", "Detail"],
+    rows: [
+      ["Enrollment", `${data.children.length}`, `${percent(data.children.length, capacity)} of ${capacity} classroom spots \xB7 licensed for ${data.center.capacity}`],
+      ["Attendance (30 days)", presentRate, `Present rate over ${recentDays} days with attendance taken`],
+      ["Collections (90 days)", percent(collected, billed), `${formatMoney(collected)} collected of ${formatMoney(billed)} billed`],
+      ["Overdue balances", formatMoney(overdue), `${data.invoices.filter((invoice) => invoice.status !== "paid" && invoice.dueDate < today2).length} overdue invoices`],
+      ["Enrollment pipeline", `${waiting}`, `Families in progress \xB7 ${newApplications} new applications in 30 days`],
+      ["Staff", `${data.staff.length}`, `${staffIssues} with credentials expired or expiring within 30 days`],
+      ["Compliance", `${data.violations.filter((violation) => violation.status === "open").length} open`, "Open licensing violations"],
+      ["Food program (30 days)", `${meals}`, "CACFP meals recorded"]
+    ]
+  };
+}
+function buildAdvancedReport(id, data, now = /* @__PURE__ */ new Date()) {
+  switch (id) {
+    case "attendance-summary":
+      return attendanceSummary(data, now);
+    case "financial-performance":
+      return financialPerformance(data, now);
+    case "unpaid-balances":
+      return unpaidBalances(data, now);
+    case "enrollment-trends":
+      return enrollmentTrends(data);
+    case "classroom-utilization":
+      return classroomUtilization(data);
+    case "staff-compliance":
+      return staffCompliance(data, now);
+    case "cacfp-detailed":
+      return cacfpDetailed(data);
+    case "licensing-readiness":
+      return licensingReadiness(data, now);
+    case "child-files":
+      return childFiles(data);
+    case "management-summary":
+      return managementSummary(data, now);
+  }
+}
+
 // packages/shared/src/index.ts
 var PLANS = {
   essentials: {
     id: "essentials",
     name: "Essentials",
-    monthlyPrice: 8900,
+    monthlyPrice: 9900,
     childLimit: 75,
-    features: ["Up to 75 enrolled children", "Core center tools", "Parent communication", "Standard reporting", "Email support"]
+    features: ["Up to 75 enrolled children", "Core childcare management tools", "Parent communication", "Standard reporting", "Email support"]
   },
   professional: {
     id: "professional",
     name: "Professional",
-    monthlyPrice: 14900,
+    monthlyPrice: 17900,
     childLimit: 200,
-    features: ["Up to 200 enrolled children", "Everything in Essentials", "Advanced reporting", "Priority support", "Training"]
+    features: ["Up to 200 enrolled children", "All Essentials features", "Advanced reporting", "Priority customer support", "Training resources"]
   }
 };
 var PLAN_ORDER = ["essentials", "professional"];
+var PLAN_FEATURES = {
+  essentials: [],
+  professional: ["advanced_reports", "training", "priority_support"]
+};
+var PLAN_FEATURE_LABELS = {
+  advanced_reports: "Advanced reporting",
+  training: "Training resources",
+  priority_support: "Priority customer support"
+};
 var PAST_DUE_GRACE_DAYS = 14;
 function effectivePlan(subscription) {
   if (subscription.pendingPlan && PLAN_ORDER.indexOf(subscription.pendingPlan) > PLAN_ORDER.indexOf(subscription.plan)) return subscription.pendingPlan;
   return subscription.plan;
 }
-function childLimitFor(center) {
-  return center.subscription ? PLANS[effectivePlan(center.subscription)].childLimit : void 0;
+function planAccess(center, unsubscribed = "full") {
+  if (center.subscription) {
+    const plan = effectivePlan(center.subscription);
+    return { plan, childLimit: PLANS[plan].childLimit, features: [...PLAN_FEATURES[plan]] };
+  }
+  if (unsubscribed === "essentials") return { childLimit: PLANS.essentials.childLimit, features: [...PLAN_FEATURES.essentials] };
+  return { features: [...PLAN_FEATURES.professional] };
+}
+function hasFeature(access, feature) {
+  return Boolean(access?.features.includes(feature));
 }
 function subscriptionLock(subscription, now = /* @__PURE__ */ new Date()) {
   if (!subscription) return void 0;
@@ -44,14 +350,14 @@ function subscriptionLock(subscription, now = /* @__PURE__ */ new Date()) {
 var DOCUMENT_CATEGORIES = ["forms", "policies", "newsletters", "attendance", "financial", "medical", "enrollment", "licensing", "curriculum", "other"];
 var FILE_AUDIENCES = ["admins", "staff", "everyone", "classroom", "family"];
 var fileAudienceOf = (document) => document.audience ?? "staff";
+function formatMoney(cents) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
+}
 function weekMondayOf(date = /* @__PURE__ */ new Date()) {
   const monday = new Date(date);
   monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
   return monday.toISOString().slice(0, 10);
 }
-
-// apps/api/src/auth.ts
-import jwt from "jsonwebtoken";
 
 // apps/api/src/store.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -405,7 +711,29 @@ function runInCenter(holder, fn) {
   return scope.run(holder, fn);
 }
 
+// apps/api/src/planAccess.ts
+function unsubscribedAccess(env = process.env) {
+  return env.COMPASS_UNSUBSCRIBED_PLAN?.trim().toLowerCase() === "essentials" ? "essentials" : "full";
+}
+var currentAccess = () => planAccess(store().center, unsubscribedAccess());
+function requireFeature(feature) {
+  return (_req, res, next) => {
+    if (hasFeature(currentAccess(), feature)) return next();
+    return res.status(403).json({
+      error: "plan_required",
+      feature,
+      plan: "professional",
+      message: `${PLAN_FEATURE_LABELS[feature]} come${feature === "training" ? "" : "s"} with the Professional plan. Upgrade in Subscription to use ${feature === "training" ? "them" : "it"}.`
+    });
+  };
+}
+var DEFAULT_SUPPORT_EMAIL = "support@childcompass.app";
+function supportContact(env = process.env) {
+  return { email: env.COMPASS_SUPPORT_EMAIL?.trim() || DEFAULT_SUPPORT_EMAIL, priority: hasFeature(currentAccess(), "priority_support") };
+}
+
 // apps/api/src/auth.ts
+import jwt from "jsonwebtoken";
 var DEMO_SECRET = "compass-demo-secret-change-in-production";
 var secret = () => process.env.JWT_SECRET || DEMO_SECRET;
 if (!process.env.JWT_SECRET && process.env.NODE_ENV === "production") {
@@ -1170,6 +1498,11 @@ function supabaseFileStorage(options, fetchImpl = fetch) {
     },
     async remove(path) {
       await call("DELETE", `/object/${bucket}`, { prefixes: [path] });
+    },
+    async list(folder) {
+      const rows = await call("POST", `/object/list/${bucket}`, { prefix: folder, limit: 100, offset: 0, sortBy: { column: "name", order: "asc" } });
+      const items = Array.isArray(rows) ? rows : Object.values(rows);
+      return items.filter((item) => item.id && item.name && !item.name.startsWith(".")).map((item) => ({ name: item.name, size: Number(item.metadata?.size ?? 0) }));
     }
   };
 }
@@ -1847,7 +2180,7 @@ function subscriptionErrors(error, res) {
 function registerSubscriptionRoutes(app2, accounts, service, broadcast) {
   const view = () => {
     const center = store().center;
-    const limit = childLimitFor(center);
+    const limit = currentAccess().childLimit;
     const lock = subscriptionLock(center.subscription);
     return {
       available: Boolean(service),
@@ -1983,11 +2316,11 @@ function lockedCenterGuard(roleOf) {
   };
 }
 function overChildLimit(adding) {
-  const limit = childLimitFor(store().center);
+  const { childLimit: limit, plan } = currentAccess();
   if (limit === void 0) return void 0;
   const enrolled = store().children.length;
   if (enrolled + adding <= limit) return void 0;
-  const plan = store().center.subscription.plan;
+  if (!plan) return `Centers without a plan can enroll up to ${limit} children and you have ${enrolled}. Choose a plan in Subscription to enroll more.`;
   return plan === "essentials" ? `Your Essentials plan covers up to ${limit} enrolled children and you have ${enrolled}. Upgrade to Professional in Subscription to enroll more.` : `Your plan covers up to ${limit} enrolled children and you have ${enrolled}. Contact support to go past ${limit}.`;
 }
 
@@ -2156,6 +2489,8 @@ function scopedDashboard(user, files, payments, plansAvailable = false) {
     ...payments && user.role !== "teacher" ? { payments: payments.info } : {},
     ...lock ? { lock } : {},
     ...isAdmin && plansAvailable ? { plansAvailable: true } : {},
+    access: currentAccess(),
+    support: supportContact(),
     inspections: isAdmin ? data.inspections : [],
     complaints: isAdmin ? data.complaints : [],
     violations: isAdmin ? data.violations : [],
@@ -2238,6 +2573,26 @@ function createApp(send = () => void 0, shop = createThinkificShop(), options = 
     }
     return res.json(scopedDashboard(req.user, files, payments, Boolean(subscriptions)));
   });
+  app2.get("/api/reports/:reportId", authenticate, allow("admin"), (req, res, next) => {
+    if (!isAdvancedReport(String(req.params.reportId))) return res.status(404).json({ error: "not_found", message: "There is no report by that name." });
+    return next();
+  }, requireFeature("advanced_reports"), (req, res) => {
+    const data2 = store();
+    const reportId = String(req.params.reportId);
+    if (!isAdvancedReport(reportId)) return res.status(404).json({ error: "not_found", message: "There is no report by that name." });
+    return res.json(buildAdvancedReport(reportId, { ...data2, staff: data2.users.filter((user) => user.role !== "parent") }));
+  });
+  app2.get("/api/training", authenticate, allow("admin"), requireFeature("training"), asyncRoute(async (_req, res) => {
+    if (!files?.list) return res.json({ storage: false, resources: [] });
+    const listed = await files.list("training");
+    const resources = await Promise.all(listed.map(async (item) => ({
+      name: item.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim(),
+      fileName: item.name,
+      size: item.size,
+      url: await files.downloadUrl(`training/${item.name}`, item.name)
+    })));
+    return res.json({ storage: true, resources });
+  }));
   app2.get("/api/shop", authenticate, async (req, res) => {
     const refresh = req.query.refresh === "1" && req.user.role === "admin";
     return res.json(await shop.catalog({ refresh }));

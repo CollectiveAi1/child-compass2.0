@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CenterSubscription, DashboardData, SubscriptionView, User } from '@compass/shared';
-import { PLANS } from '@compass/shared';
+import { ADVANCED_REPORT_LIST, PLANS } from '@compass/shared';
 import { useSession } from '../../lib/session';
 import { SubscriptionTab } from './SubscriptionTab';
 import { ReportsTab } from './Reports';
@@ -31,7 +31,7 @@ beforeEach(() => useSession.setState({ token: null, user: null }));
 describe('Subscription tab', () => {
   it('shows the plan, usage and next charge', async () => {
     renderTab({ available: true, plans, enrolled: 70, limit: 75, subscription: active });
-    expect(await screen.findByText('Essentials · $89.00/month')).toBeInTheDocument();
+    expect(await screen.findByText('Essentials · $99.00/month')).toBeInTheDocument();
     expect(screen.getByText('70 of 75')).toBeInTheDocument();
     expect(screen.getByText('Visa •••• 1111')).toBeInTheDocument();
     expect(screen.getByText(/close to the Essentials limit/)).toBeInTheDocument();
@@ -40,7 +40,7 @@ describe('Subscription tab', () => {
   it('upgrades after a confirmation that names the price and timing', async () => {
     const fetchMock = renderTab({ available: true, plans, enrolled: 10, limit: 75, subscription: active }, { available: true, plans, enrolled: 10, limit: 200, subscription: { ...active, pendingPlan: 'professional', pendingPlanOn: '2027-01-17' } });
     await userEvent.click(await screen.findByRole('button', { name: 'Upgrade to Professional' }));
-    expect(screen.getByText(/\$149\.00 a month from your next billing date/)).toBeInTheDocument();
+    expect(screen.getByText(/\$179\.00 a month from your next billing date/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Switch to Professional' }));
     expect(await screen.findByText(/Moving to Professional/)).toBeInTheDocument();
     const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/subscription/plan'))!;
@@ -60,12 +60,29 @@ describe('Subscription tab', () => {
 });
 
 describe('Reports on Essentials', () => {
-  it('keeps advanced reports for Professional', () => {
+  it('keeps the standard reports and locks the advanced ones', () => {
     useSession.setState({ token: 'token', user: director });
     vi.stubGlobal('fetch', vi.fn(async () => json({})));
-    const essentials = { ...data, documents: [], children: [], classrooms: [], staff: [], invoices: [], center: { ...data.center, subscription: active } } as unknown as DashboardData;
+    const essentials = { ...data, documents: [], children: [], classrooms: [], staff: [], invoices: [], center: { ...data.center, subscription: active }, access: { plan: 'essentials', childLimit: 75, features: [] } } as unknown as DashboardData;
     render(<QueryClientProvider client={new QueryClient()}><ReportsTab data={essentials} onUpgrade={() => undefined}/></QueryClientProvider>);
-    expect(screen.getAllByText('Professional')).toHaveLength(2);
-    expect(screen.getAllByRole('button', { name: /Preview/ })).toHaveLength(6);
+    expect(screen.getAllByText('Professional')).toHaveLength(ADVANCED_REPORT_LIST.length);
+    // Tuition payments and meal counts are standard reporting on every plan.
+    expect(screen.getAllByRole('button', { name: /Preview/ })).toHaveLength(8);
+    expect(screen.getByText('Tuition Payments & Balances')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upgrade to Professional' })).toBeInTheDocument();
+  });
+
+  it('loads an advanced report from the server on Professional', async () => {
+    useSession.setState({ token: 'token', user: director });
+    const fetchMock = vi.fn(async () => json({ title: 'Enrollment Trends', columns: ['Month'], rows: [['December 2026']] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const professional = { ...data, documents: [], children: [], classrooms: [], staff: [], invoices: [], access: { plan: 'professional', childLimit: 200, features: ['advanced_reports', 'training', 'priority_support'] } } as unknown as DashboardData;
+    render(<QueryClientProvider client={new QueryClient()}><ReportsTab data={professional} onUpgrade={() => undefined}/></QueryClientProvider>);
+    expect(screen.queryByText('Professional')).not.toBeInTheDocument();
+    const previews = screen.getAllByRole('button', { name: /Preview/ });
+    expect(previews).toHaveLength(8 + ADVANCED_REPORT_LIST.length);
+    await userEvent.click(previews[8 + ADVANCED_REPORT_LIST.findIndex(report => report.id === 'enrollment-trends')]!);
+    expect(fetchMock).toHaveBeenCalledWith('/api/reports/enrollment-trends', expect.anything());
+    expect(await screen.findByText('December 2026')).toBeInTheDocument();
   });
 });

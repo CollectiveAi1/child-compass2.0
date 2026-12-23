@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { subscriptionLock, type CenterSubscription } from '@compass/shared';
+import { ADVANCED_REPORT_LIST, buildAdvancedReport, subscriptionLock, type CenterSubscription } from '@compass/shared';
 import { createApp } from './app';
 import { createMemoryCenters } from './persistence';
 import {
@@ -447,7 +447,7 @@ describe('center subscriptions', () => {
     const { app } = createApp(undefined, shop, { data: createMemoryCenters(), identity: auth.identity, demoLogin: false, appUrl: 'https://compass.test', subscriptions: { config: readSubscriptionConfig(env)!, client: fakeSquare().client } });
     const config = await request(app).get('/api/auth/config');
     expect(config.body.signup).toBe(false);
-    expect(config.body.plans).toEqual([expect.objectContaining({ id: 'essentials', monthlyPrice: 8900, childLimit: 75, checkoutUrl: 'https://square.link/u/essentials' })]);
+    expect(config.body.plans).toEqual([expect.objectContaining({ id: 'essentials', monthlyPrice: 9900, childLimit: 75, checkoutUrl: 'https://square.link/u/essentials' })]);
   });
 
   it('says plainly when subscriptions aren’t set up', async () => {
@@ -484,6 +484,77 @@ describe('center subscriptions', () => {
     } finally {
       for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
       Object.assign(process.env, saved);
+    }
+  });
+});
+
+describe('plan features', () => {
+  const previousSecret = process.env.JWT_SECRET;
+  beforeAll(() => { process.env.JWT_SECRET = 'test-secret-that-is-not-the-demo-one'; });
+  afterAll(() => { if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; });
+  beforeEach(() => resetDemoStore());
+
+  it('keeps Professional’s reports, training and priority support from Essentials, on the server', async () => {
+    const ctx = setup();
+    const { subscription } = ctx.square.subscribe({ email: 'ada@sunny.test' });
+    await deliver(ctx, subscriptionEvent(subscription));
+    const session = await signInDirector(ctx, 'ada@sunny.test');
+    const dashboard = await request(ctx.app).get('/api/dashboard').set(auth(session.token));
+    expect(dashboard.body.access).toEqual({ plan: 'essentials', childLimit: 75, features: [] });
+    expect(dashboard.body.support).toMatchObject({ priority: false });
+    const report = await request(ctx.app).get('/api/reports/financial-performance').set(auth(session.token));
+    expect(report.status).toBe(403);
+    expect(report.body).toMatchObject({ error: 'plan_required', feature: 'advanced_reports' });
+    expect((await request(ctx.app).get('/api/training').set(auth(session.token))).status).toBe(403);
+    expect((await request(ctx.app).get('/api/reports/no-such-report').set(auth(session.token))).status).toBe(404);
+
+    // An upgrade opens them right away, before Square bills the new price.
+    const upgrade = await request(ctx.app).post('/api/subscription/plan').set(auth(session.token)).send({ plan: 'professional' });
+    expect(upgrade.status, JSON.stringify(upgrade.body)).toBe(200);
+    const upgraded = await request(ctx.app).get('/api/dashboard').set(auth(session.token));
+    expect(upgraded.body.access).toMatchObject({ plan: 'professional', childLimit: 200 });
+    expect(upgraded.body.support.priority).toBe(true);
+    for (const { id } of ADVANCED_REPORT_LIST) {
+      const built = await request(ctx.app).get(`/api/reports/${id}`).set(auth(session.token));
+      expect(built.status, id).toBe(200);
+      expect(built.body.columns.length, id).toBeGreaterThan(0);
+    }
+    // This test app has no file storage, so there is nothing to download yet.
+    expect((await request(ctx.app).get('/api/training').set(auth(session.token))).body).toEqual({ storage: false, resources: [] });
+  });
+
+  it('leaves centers without a plan unlimited unless COMPASS_UNSUBSCRIBED_PLAN=essentials', async () => {
+    const ctx = setup();
+    const opened = await request(ctx.app).post('/api/centers').send({ centerName: 'Oak Tree', name: 'Rae Oak', email: 'rae@oak.test' });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const session = await signInDirector(ctx, 'rae@oak.test');
+    const centerId = session.user.centerId;
+    await ctx.data.withCenter(centerId, () => {
+      store().classrooms.push({ id: 'room-1', centerId, name: 'Bluebirds', ageRange: '3-4', capacity: 200, ratioLimit: 10, teacherIds: [], color: '#000', rates: { registrationFee: 0 } } as never);
+      for (let i = 0; i < 75; i += 1) store().children.push({ id: `kid-${i}`, centerId, classroomId: 'room-1', firstName: 'Kid', lastName: String(i) } as never);
+    });
+    const child = { firstName: 'One', lastName: 'More', birthday: '2022-01-01', classroomId: 'room-1' };
+    const before = await request(ctx.app).get('/api/dashboard').set(auth(session.token));
+    expect(before.body.access).toEqual({ features: ['advanced_reports', 'training', 'priority_support'] });
+    expect((await request(ctx.app).post('/api/children').set(auth(session.token)).send(child)).status).toBe(201);
+
+    process.env.COMPASS_UNSUBSCRIBED_PLAN = 'essentials';
+    try {
+      const blocked = await request(ctx.app).post('/api/children').set(auth(session.token)).send(child);
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.message).toMatch(/without a plan can enroll up to 75/);
+      expect((await request(ctx.app).get('/api/reports/enrollment-trends').set(auth(session.token))).status).toBe(403);
+    } finally {
+      delete process.env.COMPASS_UNSUBSCRIBED_PLAN;
+    }
+  });
+
+  it('builds every advanced report from the demo center with one cell per column', () => {
+    const demo = resetDemoStore();
+    for (const { id } of ADVANCED_REPORT_LIST) {
+      const table = buildAdvancedReport(id, { ...demo, staff: demo.users.filter(user => user.role !== 'parent') });
+      expect(table.title, id).toBeTruthy();
+      for (const row of table.rows) expect(row, id).toHaveLength(table.columns.length);
     }
   });
 });

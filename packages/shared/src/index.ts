@@ -76,19 +76,54 @@ export interface PlanDefinition {
 
 export const PLANS: Record<PlanId, PlanDefinition> = {
   essentials: {
-    id: 'essentials', name: 'Essentials', monthlyPrice: 8900, childLimit: 75,
-    features: ['Up to 75 enrolled children', 'Core center tools', 'Parent communication', 'Standard reporting', 'Email support'],
+    id: 'essentials', name: 'Essentials', monthlyPrice: 9900, childLimit: 75,
+    features: ['Up to 75 enrolled children', 'Core childcare management tools', 'Parent communication', 'Standard reporting', 'Email support'],
   },
   professional: {
-    id: 'professional', name: 'Professional', monthlyPrice: 14900, childLimit: 200,
-    features: ['Up to 200 enrolled children', 'Everything in Essentials', 'Advanced reporting', 'Priority support', 'Training'],
+    id: 'professional', name: 'Professional', monthlyPrice: 17900, childLimit: 200,
+    features: ['Up to 200 enrolled children', 'All Essentials features', 'Advanced reporting', 'Priority customer support', 'Training resources'],
   },
 };
 
 export const PLAN_ORDER: PlanId[] = ['essentials', 'professional'];
 
-/** Reports that come with Professional only (ids from the Reports tab). */
-export const ADVANCED_REPORTS = ['financial', 'cacfp'];
+
+/**
+ * What a plan adds beyond the core center tools every plan has, following
+ * the Subscription Package Guide. Essentials is the core: enrollment and child
+ * records, attendance and check-in, classrooms, staff records, tuition and
+ * billing, parent accounts and messaging, CACFP meal tracking, licensing
+ * documentation, curriculum, files, the standard reports and email support.
+ * Professional adds the advanced reports, training resources and priority support.
+ */
+export type PlanFeature = 'advanced_reports' | 'training' | 'priority_support';
+
+export const PLAN_FEATURES: Record<PlanId, PlanFeature[]> = {
+  essentials: [],
+  professional: ['advanced_reports', 'training', 'priority_support'],
+};
+
+export const PLAN_FEATURE_LABELS: Record<PlanFeature, string> = {
+  advanced_reports: 'Advanced reporting',
+  training: 'Training resources',
+  priority_support: 'Priority customer support',
+};
+
+/**
+ * How a center with no subscription is treated. full: every feature and no
+ * child limit (centers opened before subscriptions, and the demo).
+ * essentials: Essentials' features and 75-child limit until it subscribes.
+ */
+export type UnsubscribedAccess = 'full' | 'essentials';
+
+/** The plan limits that apply to a center right now, as the server decides them. */
+export interface PlanAccess {
+  /** The plan whose limits apply; absent for a center with no subscription. */
+  plan?: PlanId;
+  /** Most children the center may enroll; absent when there is no limit. */
+  childLimit?: number;
+  features: PlanFeature[];
+}
 
 /**
  * active: paid up · past_due: the latest monthly charge failed or is unpaid
@@ -134,14 +169,50 @@ export function effectivePlan(subscription: CenterSubscription): PlanId {
   return subscription.plan;
 }
 
-/** Most children the center may enroll, or undefined when no plan applies. */
-export function childLimitFor(center: Pick<Center, 'subscription'>): number | undefined {
-  return center.subscription ? PLANS[effectivePlan(center.subscription)].childLimit : undefined;
+/** The plan limits for a center. A center with no subscription follows `unsubscribed`. */
+export function planAccess(center: Pick<Center, 'subscription'>, unsubscribed: UnsubscribedAccess = 'full'): PlanAccess {
+  if (center.subscription) {
+    const plan = effectivePlan(center.subscription);
+    return { plan, childLimit: PLANS[plan].childLimit, features: [...PLAN_FEATURES[plan]] };
+  }
+  if (unsubscribed === 'essentials') return { childLimit: PLANS.essentials.childLimit, features: [...PLAN_FEATURES.essentials] };
+  return { features: [...PLAN_FEATURES.professional] };
 }
 
-/** Whether the center has a plan that includes a Professional feature (no plan: everything). */
-export function hasAdvancedReporting(center: Pick<Center, 'subscription'>): boolean {
-  return !center.subscription || effectivePlan(center.subscription) === 'professional';
+/** Most children the center may enroll, or undefined when no limit applies. */
+export function childLimitFor(center: Pick<Center, 'subscription'>, unsubscribed: UnsubscribedAccess = 'full'): number | undefined {
+  return planAccess(center, unsubscribed).childLimit;
+}
+
+export function hasFeature(access: PlanAccess | undefined, feature: PlanFeature): boolean {
+  return Boolean(access?.features.includes(feature));
+}
+
+/** Whether the center has a plan that includes advanced reporting (no plan: everything). */
+export function hasAdvancedReporting(center: Pick<Center, 'subscription'>, unsubscribed: UnsubscribedAccess = 'full'): boolean {
+  return hasFeature(planAccess(center, unsubscribed), 'advanced_reports');
+}
+
+/** Where a center asks for help: email for every plan, flagged as priority on Professional. */
+export interface SupportContact {
+  email: string;
+  priority: boolean;
+}
+
+/** A training file for Professional centers, from GET /api/training. */
+export interface TrainingResource {
+  name: string;
+  /** The file name shown to the director, without folders. */
+  fileName: string;
+  size: number;
+  /** A five-minute signed link that downloads the file. */
+  url: string;
+}
+
+export interface TrainingView {
+  /** False when this server has no file storage, so no training files can be served. */
+  storage: boolean;
+  resources: TrainingResource[];
 }
 
 /** Why a center is locked, or undefined while it may be used. */
@@ -581,6 +652,10 @@ export interface DashboardData {
   lock?: 'canceled' | 'paused' | 'past_due';
   /** Directors only: the server sells Child Care Compass plans through Square. */
   plansAvailable?: boolean;
+  /** The plan limits the server enforces for this center (absent from servers before plan gating). */
+  access?: PlanAccess;
+  /** Where to ask for help. */
+  support?: SupportContact;
   attendanceLog: AttendanceEntry[];
   inspections: Inspection[];
   complaints: Complaint[];
@@ -670,3 +745,6 @@ export function weekMondayOf(date = new Date()): string {
   monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
   return monday.toISOString().slice(0, 10);
 }
+
+
+export * from './reports';

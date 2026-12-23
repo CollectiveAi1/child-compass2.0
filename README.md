@@ -99,6 +99,16 @@ Setup, in Square sandbox first:
 | `SQUARE_CHECKOUT_ESSENTIALS_URL`, `SQUARE_CHECKOUT_PROFESSIONAL_URL` | Optional: the public checkout links shown on the sign-in page |
 | `COMPASS_OPS_KEY` | Optional secret that unlocks `POST /api/square/sync` |
 | `COMPASS_OPEN_SIGNUP` | Free center sign-up is off while subscriptions are on; `1` turns it back on |
+| `COMPASS_UNSUBSCRIBED_PLAN` | Optional: `essentials` holds a center with no subscription to Essentials' features and 75 children. Unset, such centers keep everything |
+| `COMPASS_SUPPORT_EMAIL` | Optional: where Contact Support writes (default `support@childcompass.app`); Professional centers' mail is marked PRIORITY |
+
+**What each plan includes** (from the Subscription Package Guide). Every plan has the core tools: enrollment and child records, attendance and check-in, classrooms, staff records, tuition and billing, parent accounts and messaging, daily activities, CACFP meal tracking, licensing documentation, curriculum, files, the standard reports and email support. Essentials covers up to 75 enrolled children ($99/month). Professional ($179/month) covers up to 200 and adds:
+
+- **Advanced reporting**: ten reports built by the API (`GET /api/reports/:id`): monthly and annual attendance, financial performance, collections and unpaid balances, enrollment trends, classroom capacity and utilization, staff credentials and compliance, detailed CACFP, licensing readiness, child file compliance and a management summary.
+- **Training resources**: the files in the storage bucket's `training/` folder, listed on the Training tab with five-minute download links (`GET /api/training`).
+- **Priority support**: Contact Support mail is marked PRIORITY.
+
+Other plans get `403 plan_required` from those routes, and the enrollment limit is checked on every new child and every enrollment approval.
 
 A half-finished setup (some of the required variables set, some missing) logs which ones are missing and leaves subscriptions off.
 
