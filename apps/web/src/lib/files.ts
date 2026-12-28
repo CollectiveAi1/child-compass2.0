@@ -31,10 +31,23 @@ export function audienceChoices(role: Role): { value: FileAudience; label: strin
   return [];
 }
 
+/** Whose staff record a file is kept on, if any: their own file, or directors only. */
+export const isStaffRecord = (document: Pick<CenterDocument, 'audience' | 'staffId'>) =>
+  !!document.staffId && (document.audience === 'person' || document.audience === 'admins');
+
+/** The choices on a file kept in one staff member's record. Teachers can only add to their own file. */
+export function staffFileChoices(role: Role): { value: FileAudience; label: string }[] {
+  const own = { value: 'person' as const, label: role === 'admin' ? 'Them and directors' : 'Me and directors' };
+  return role === 'admin' ? [own, { value: 'admins', label: 'Directors only (hidden from them)' }] : [own];
+}
+
 /** A short "shared with" line for a file. */
 export function sharedWith(document: CenterDocument, data: Pick<DashboardData, 'classrooms' | 'children'> & { staff?: DashboardData['staff'] }): string {
   const audience = fileAudienceOf(document);
-  if (audience === 'admins') return 'Directors only';
+  if (audience === 'admins') {
+    const member = document.staffId ? data.staff?.find(item => item.id === document.staffId) : undefined;
+    return member ? `Directors only (${member.name}’s staff file)` : 'Directors only';
+  }
   if (audience === 'person') {
     const member = data.staff?.find(item => item.id === document.staffId);
     return member ? `${member.name}’s staff file` : 'One staff member';

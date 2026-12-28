@@ -136,6 +136,37 @@ describe('staff files', () => {
     expect(back.body.staffId).toBeUndefined();
   });
 
+  it('lets a director keep a staff-file document from that staff member, and change it back', async () => {
+    const app = make();
+    const admin = await login(app, 'admin@compass.demo');
+    const jordan = await login(app, 'teacher@compass.demo');
+    const parent = await login(app, 'parent@compass.demo');
+    const seen = async (token: string) => (await request(app).get('/api/dashboard').set(auth(token))).body.documents.map((document: { id: string }) => document.id);
+
+    const letter = await upload(app, admin, { name: 'Reference letter.pdf', audience: 'admins', staffId: 'user-teacher' });
+    expect(letter.status).toBe(201);
+    expect(letter.body).toMatchObject({ audience: 'admins', staffId: 'user-teacher' });
+    expect(await seen(admin)).toContain(letter.body.id);
+    expect(await seen(jordan)).not.toContain(letter.body.id);
+    expect(await seen(parent)).not.toContain(letter.body.id);
+    expect((await request(app).get(`/api/documents/${letter.body.id}`).set(auth(jordan))).status).toBe(404);
+
+    const shared = await request(app).patch(`/api/documents/${letter.body.id}`).set(auth(admin)).send({ audience: 'person', staffId: 'user-teacher' });
+    expect(shared.body).toMatchObject({ audience: 'person', staffId: 'user-teacher' });
+    expect(await seen(jordan)).toContain(letter.body.id);
+    const hidden = await request(app).patch(`/api/documents/${letter.body.id}`).set(auth(admin)).send({ audience: 'admins', staffId: 'user-teacher' });
+    expect(hidden.body).toMatchObject({ audience: 'admins', staffId: 'user-teacher' });
+    expect(await seen(jordan)).not.toContain(letter.body.id);
+
+    expect((await upload(app, admin, { name: 'Bad record', audience: 'admins', staffId: 'user-parent' })).status).toBe(400);
+    const plain = await upload(app, admin, { name: 'Budget', category: 'financial', audience: 'admins' });
+    expect(plain.body.staffId).toBeUndefined();
+    // A teacher's "directors only" file is never filed under someone's record.
+    const own = await upload(app, jordan, { name: 'Note to directors', audience: 'admins', staffId: 'user-teacher-2' });
+    expect(own.status).toBe(201);
+    expect(own.body.staffId).toBeUndefined();
+  });
+
   it('shows teachers their own profile in the staff list', async () => {
     const app = make();
     const nest = await login(app, 'lisa@compass.demo');

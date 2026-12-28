@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
-import { BadgeCheck, Download, FileText, FolderOpen, Mail, Paperclip, Pencil, Phone, Printer, ShieldAlert, Timer, Trash2, Upload, UserPlus, Users, X } from 'lucide-react';
+import { BadgeCheck, Download, Eye, EyeOff, FileText, FolderOpen, Mail, Paperclip, Pencil, Phone, Printer, Share2, ShieldAlert, Timer, Trash2, Upload, UserPlus, Users, X } from 'lucide-react';
 import type { CenterDocument, DashboardData, InviteResult, StaffCredential, User } from '@compass/shared';
 import { DOCUMENT_CATEGORIES, formatMinutes, timeEntryMinutes, weekMondayOf } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
 import { FileForm } from '../../components/FileCabinet';
 import { useAddStaff, useAddTimeEntry, useDeleteDocument, useDeleteTimeEntry, useUpdateStaff } from '../../hooks/useCompass';
-import { categoryLabel, downloadCenterFile } from '../../lib/files';
+import { categoryLabel, downloadCenterFile, isStaffRecord } from '../../lib/files';
 import { formatBytes } from '../../lib/reports';
 import { useSession } from '../../lib/session';
 import { downloadCsv, printReport } from '../../lib/reports';
@@ -24,14 +24,16 @@ const errorText = (error: unknown, fallback: string) => error instanceof Error ?
 const oneYearOn = () => { const date = new Date(); date.setFullYear(date.getFullYear() + 1); return date.toISOString().slice(0, 10); };
 
 /** The files kept in one staff member's own staff file. */
-export const staffFilesOf = (data: DashboardData, staffId: string) => data.documents.filter(document => document.audience === 'person' && document.staffId === staffId);
+export const staffFilesOf = (data: DashboardData, staffId: string) => data.documents.filter(document => isStaffRecord(document) && document.staffId === staffId);
 
 // One staff member's own file: certificates, background checks, training
-// records. Directors and that staff member see these files; no one else does.
+// records. Directors see every file here; the staff member sees the ones a
+// director has not marked "Directors only". Families never see them.
 export function StaffFilesModal({ data, member, onClose }: { data: DashboardData; member: User; onClose: () => void }) {
   const token = useSession(state => state.token)!;
   const remove = useDeleteDocument();
   const [uploading, setUploading] = useState<{ credential?: string } | null>(null);
+  const [sharing, setSharing] = useState<CenterDocument | null>(null);
   const [error, setError] = useState('');
   const files = staffFilesOf(data, member.id);
   const credentials = (member.credentials ?? []).filter(credential => credential.name);
@@ -44,9 +46,10 @@ export function StaffFilesModal({ data, member, onClose }: { data: DashboardData
     setError('');
     try { await remove.mutateAsync({ documentId: document.id }); } catch (failure) { setError(errorText(failure, 'Could not remove the file.')); }
   };
+  if (sharing) return <FileForm data={data} categories={DOCUMENT_CATEGORIES} defaultCategory="personnel" defaultAudience="person" document={sharing} staffFile={{ staffId: member.id, credential: sharing.credential }} onClose={() => setSharing(null)}/>;
   if (uploading) return <FileForm data={data} categories={DOCUMENT_CATEGORIES} defaultCategory="personnel" defaultAudience="person" staffFile={{ staffId: member.id, credential: uploading.credential }} onClose={() => setUploading(null)}/>;
   return <Modal title={`${member.name}’s files`} eyebrow="Staff file" onClose={onClose} wide>
-    <p className="muted-note">Certificates, background checks and other records for {member.name.split(' ')[0]}. Only directors and {member.name.split(' ')[0]} can open them.</p>
+    <p className="muted-note">Certificates, background checks and other records for {member.name.split(' ')[0]}. Directors see every file here. {member.name.split(' ')[0]} sees the ones shared with them, and you can mark any file Directors only.</p>
     {error ? <p className="form-error" role="alert">{error}</p> : null}
     {credentials.length ? <div className="staff-file-credentials">
       <h3>Credentials</h3>
@@ -63,9 +66,10 @@ export function StaffFilesModal({ data, member, onClose }: { data: DashboardData
       <header><h3>All files</h3><Button type="button" className="button-primary button-compact" onClick={() => setUploading({})}><Upload size={14}/> Upload file</Button></header>
       {files.length ? files.map(document => <div className="document-row" key={document.id}>
         <span className="doc-icon"><FileText size={16}/></span>
-        <div><b>{document.name}</b><small>{categoryLabel(document.category)}{document.credential ? ` · ${document.credential}` : ''} · {formatBytes(document.size)} · {document.uploadedBy} · {fmtDate(document.uploadedAt.slice(0, 10))}</small>{document.note ? <small className="file-note">{document.note}</small> : null}</div>
+        <div><b>{document.name}</b><small className={`file-audience ${document.audience === 'admins' ? 'is-private' : ''}`}>{document.audience === 'admins' ? <><EyeOff size={12}/> Directors only</> : <><Eye size={12}/> {member.name.split(' ')[0]} and directors</>}</small><small>{categoryLabel(document.category)}{document.credential ? ` · ${document.credential}` : ''} · {formatBytes(document.size)} · {document.uploadedBy} · {fmtDate(document.uploadedAt.slice(0, 10))}</small>{document.note ? <small className="file-note">{document.note}</small> : null}</div>
         <div className="row-actions">
           <Button type="button" className="button-soft button-compact" aria-label={`Download ${document.name}`} onClick={() => void download(document)}><Download size={14}/></Button>
+          <Button type="button" className="button-soft button-compact" aria-label={`Change who can see ${document.name}`} title="Who can see it" onClick={() => setSharing(document)}><Share2 size={14}/></Button>
           <Button type="button" className="button-ghost button-compact" aria-label={`Delete ${document.name}`} disabled={remove.isPending} onClick={() => void destroy(document)}><Trash2 size={14}/></Button>
         </div>
       </div>) : <p className="empty-note">No files in {member.name.split(' ')[0]}’s staff file yet.</p>}
