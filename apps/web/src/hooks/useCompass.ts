@@ -104,7 +104,7 @@ export const useAddEnrollmentGuardian = () => useCompassMutation<{ enrollmentId:
 export const useAddStaff = () => useCompassMutation<NewStaffInput>(() => '/staff', 'POST', v => v);
 export const useInviteGuardian = () => useCompassMutation<{ childId: string; name: string; email: string }>(v => `/children/${v.childId}/guardians`, 'POST', ({ childId: _id, ...rest }) => rest);
 export const useResendInvite = () => useCompassMutation<{ userId: string }>(v => `/users/${v.userId}/invite`, 'POST', () => ({}));
-export const useUpdateStaff = () => useCompassMutation<{ staffId: string; title?: string; phone?: string; classroomIds?: string[]; credentials?: StaffCredential[] }>(v => `/staff/${v.staffId}`, 'PATCH', ({ staffId: _id, ...rest }) => rest);
+export const useUpdateStaff = () => useCompassMutation<{ staffId: string; name?: string; title?: string; phone?: string; classroomIds?: string[]; credentials?: StaffCredential[] }>(v => `/staff/${v.staffId}`, 'PATCH', ({ staffId: _id, ...rest }) => rest);
 export const useRecordMeal = () => useCompassMutation<{ date: string; meal: MealType; childCount: number; adultCount: number }>(() => '/meals', 'POST', v => v);
 export const useAddEvent = () => useCompassMutation<{ title: string; date: string; time?: string; detail?: string; attendees?: number }>(() => '/events', 'POST', v => v);
 export const useDeleteEvent = () => useCompassMutation<{ eventId: string }>(v => `/events/${v.eventId}`, 'DELETE', () => ({}));

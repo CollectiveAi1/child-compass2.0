@@ -176,3 +176,25 @@ describe('staff files', () => {
     expect((await request(app).get('/api/dashboard').set(auth(parent))).body.staff.map((member: { id: string }) => member.id)).not.toContain('user-parent');
   });
 });
+
+describe('editing a team member', () => {
+  beforeEach(() => resetDemoStore());
+
+  it('lets a director fix a staff member’s name, but not their sign-in email', async () => {
+    const app = make();
+    const admin = await login(app, 'admin@compass.demo');
+    const renamed = await request(app).patch('/api/staff/user-teacher').set(auth(admin)).send({ name: '  Jordan Ellis-Reed ', title: 'Head Teacher', phone: '(614) 555-0199' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ name: 'Jordan Ellis-Reed', avatar: 'JE', title: 'Head Teacher', phone: '(614) 555-0199', email: 'teacher@compass.demo' });
+
+    const blank = await request(app).patch('/api/staff/user-teacher').set(auth(admin)).send({ name: '   ' });
+    expect(blank.status).toBe(400);
+
+    const email = await request(app).patch('/api/staff/user-teacher').set(auth(admin)).send({ email: 'someone@else.test' });
+    expect(email.status).toBe(200);
+    expect(store().users.find(user => user.id === 'user-teacher')?.email).toBe('teacher@compass.demo');
+
+    const jordan = await login(app, 'teacher@compass.demo');
+    expect((await request(app).patch('/api/staff/user-teacher-2').set(auth(jordan)).send({ name: 'Nope' })).status).toBe(403);
+  });
+});

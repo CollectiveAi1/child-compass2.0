@@ -94,15 +94,16 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
     <form className="stacked-form" onSubmit={async event => {
       event.preventDefault(); setError('');
       try {
-        if (member) { await update.mutateAsync({ staffId: member.id, title: form.title, phone: form.phone, classroomIds: form.classroomIds, credentials: form.credentials }); onClose(); return; }
+        if (member) { await update.mutateAsync({ staffId: member.id, name: form.name.trim(), title: form.title, phone: form.phone, classroomIds: form.classroomIds, credentials: form.credentials }); onClose(); return; }
         const sent = invitesFrom(await create.mutateAsync(form)).filter(invite => invite.status !== 'skipped');
         if (sent.length) setInvites(sent); else onClose();
       } catch (err) { setError(err instanceof Error ? err.message : 'Could not save this team member.'); }
     }}>
       <div className="form-row">
-        <label>Full name<input required maxLength={80} value={form.name} disabled={!!member} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
-        <label>Email<input type="email" required value={form.email} disabled={!!member} onChange={event => setForm({ ...form, email: event.target.value })}/></label>
+        <label>Full name<input required maxLength={80} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
+        <label>Email<input type="email" required value={form.email} disabled={!!member} title={member ? 'This email is how they sign in, so it can’t be changed here.' : undefined} onChange={event => setForm({ ...form, email: event.target.value })}/></label>
       </div>
+      {member ? <small className="field-hint">The email is how {member.name.split(' ')[0]} signs in, so it can’t be changed here.</small> : null}
       <div className="form-row">
         <label>Title<input maxLength={60} value={form.title} onChange={event => setForm({ ...form, title: event.target.value })}/></label>
         <label>Phone<input maxLength={30} value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })}/></label>

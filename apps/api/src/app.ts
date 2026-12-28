@@ -50,7 +50,7 @@ const enrollmentCreateSchema = z.object({
 const enrollmentUpdateSchema = z.object({ status: z.enum(['inquiry', 'toured', 'waitlist', 'approved', 'enrolled', 'declined']).optional(), notes: z.string().max(400).optional() });
 const credentialSchema = z.object({ name: z.string().min(1).max(80), issued: z.string().max(20), expires: z.string().max(20) });
 const staffCreateSchema = z.object({ name: z.string().min(1).max(80), email: z.string().email(), title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(12).optional() });
-const staffUpdateSchema = z.object({ title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(12).optional() });
+const staffUpdateSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(12).optional() });
 const mealSchema = z.object({ date: z.string().min(8).max(10), meal: z.enum(['breakfast', 'lunch', 'snack']), childCount: z.number().int().min(0).max(500), adultCount: z.number().int().min(0).max(100) });
 const eventSchema = z.object({ title: z.string().min(1).max(120), date: z.string().min(8).max(10), time: z.string().max(40).optional(), detail: z.string().max(300).optional(), attendees: z.number().int().min(0).max(1000).optional() });
 // dataUrl length cap keeps uploads under Vercel's serverless body limit (~4.5 MB).
@@ -595,6 +595,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       store().classrooms.forEach(room => { room.teacherIds = room.teacherIds.filter(id => id !== member.id); if (body.classroomIds!.includes(room.id)) room.teacherIds.push(member.id); });
       member.classroomIds = body.classroomIds;
     }
+    if (body.name !== undefined && body.name !== member.name) { member.name = body.name; member.avatar = initials(body.name); }
     if (body.title !== undefined) member.title = body.title;
     if (body.phone !== undefined) member.phone = body.phone;
     if (body.credentials !== undefined) member.credentials = body.credentials;
