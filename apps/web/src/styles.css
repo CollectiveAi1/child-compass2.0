@@ -1039,7 +1039,7 @@ a.button{text-decoration:none}
 .staff-file-proof small{color:#7c8ba0;font-size:12px}
 .staff-file-proof .link-button{display:inline-flex;align-items:center;gap:4px;font-size:12px}
 .file-note{display:block;color:#7c8ba0;font-size:11.5px}
-.file-audience{display:inline-flex;align-items:center;gap:4px;color:#2f7a5b;font-size:11.5px;font-weight:600}
+.file-audience{display:flex;width:fit-content;align-items:center;gap:4px;color:#2f7a5b;font-size:11.5px;font-weight:600}
 .file-audience.is-private{color:#a15c07}
 /* Licensing tabs wrap onto a second line so every section stays in reach */
 .licensing-subnav{flex-wrap:wrap;overflow-x:visible}
