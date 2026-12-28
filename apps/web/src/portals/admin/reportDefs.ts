@@ -60,10 +60,10 @@ export function enrollmentReport(data: DashboardData): ReportTable {
   const totalChildren = data.enrollments.reduce((sum, application) => sum + application.children.length, 0);
   return {
     title: 'Enrollment Corner — Family Applications', subtitle: `${data.enrollments.length} family applications · ${totalChildren} children`,
-    columns: ['Family', 'Child', 'Birthday', 'Requested room', 'Guardians (relationship · phone · work)', 'Home address', 'Requested start', 'Status', 'Notes'],
+    columns: ['Family', 'Child', 'Birthday', 'Requested room', 'Guardians (relationship · phone · employer · work)', 'Home address', 'Requested start', 'Status', 'Notes'],
     rows: data.enrollments.flatMap(application => {
       const primary = primaryGuardian(application);
-      const guardians = application.guardians.map(guardian => `${guardian.name} (${guardian.relationship}) · ${guardian.phone}${guardian.workAddress ? ` · Work: ${guardian.workAddress}` : ''}`).join('; ');
+      const guardians = application.guardians.map(guardian => `${guardian.name} (${guardian.relationship}) · ${guardian.phone}${guardian.employer ? ` · Employer: ${guardian.employer}${guardian.employerPhone ? ` ${guardian.employerPhone}` : ''}` : ''}${guardian.workAddress ? ` · Work: ${guardian.workAddress}` : ''}`).join('; ');
       return application.children.map((child, index) => [
         index === 0 ? primary.name : `— ${primary.name} family`, child.name, fmtDate(child.birthday), roomName(data, child.classroomId),
         index === 0 ? guardians : '', index === 0 ? application.homeAddress : '', fmtDate(application.requestedStart), application.status, index === 0 ? application.notes : '',
@@ -75,8 +75,10 @@ export function enrollmentReport(data: DashboardData): ReportTable {
 export function staffReport(data: DashboardData): ReportTable {
   return {
     title: 'Staff Roster & Credentials', subtitle: `${data.staff.length} team members`,
-    columns: ['Name', 'Title', 'Email', 'Phone', 'Classrooms', 'Hired', 'Credentials'],
-    rows: data.staff.map(member => [member.name, member.title ?? '—', member.email, member.phone ?? '—', member.classroomIds.map(id => roomName(data, id)).join(', ') || 'All rooms', member.hiredOn ? fmtDate(member.hiredOn) : '—', (member.credentials ?? []).map(credential => `${credential.name} (exp ${fmtDate(credential.expires)})`).join('; ') || '—']),
+    columns: ['Name', 'Title', 'Email', 'Phone', 'Classrooms', 'Full or part time', 'Hired', 'End date', 'Credentials, trainings and education'],
+    rows: data.staff.map(member => [member.name, member.title ?? '—', member.email, member.phone ?? '—', member.classroomIds.map(id => roomName(data, id)).join(', ') || 'All rooms',
+      member.employment === 'full_time' ? 'Full time' : member.employment === 'part_time' ? 'Part time' : '—', member.hiredOn ? fmtDate(member.hiredOn) : '—', member.endedOn ? fmtDate(member.endedOn) : '—',
+      (member.credentials ?? []).map(credential => `${credential.name} (${credential.expires ? `exp ${fmtDate(credential.expires)}` : 'no expiration'})`).join('; ') || '—']),
   };
 }
 

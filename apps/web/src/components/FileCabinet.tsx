@@ -5,7 +5,7 @@ import type { CenterDocument, DashboardData, DocumentCategory, FileAudience } fr
 import { DOCUMENT_CATEGORIES, fileAudienceOf } from '@compass/shared';
 import { Button, Modal } from './ui';
 import { useDeleteDocument, useUpdateDocument, useUploadDocument } from '../hooks/useCompass';
-import { audienceChoices, categoryLabel, downloadCenterFile, INLINE_STORAGE, isStaffRecord, sharedWith, staffFileChoices, type FileDetails } from '../lib/files';
+import { audienceChoices, categoryLabel, childFileChoices, downloadCenterFile, INLINE_STORAGE, isChildRecord, isStaffRecord, sharedWith, staffFileChoices, type FileDetails } from '../lib/files';
 import { formatBytes } from '../lib/reports';
 import { useSession } from '../lib/session';
 
@@ -20,26 +20,28 @@ function canManage(user: { id: string; name: string; role: string }, document: C
 }
 
 // Upload a new file, or change an existing file's name, category and who can see it.
-export function FileForm({ data, categories, defaultCategory, defaultAudience, document, staffFile, onClose }: {
+export function FileForm({ data, categories, defaultCategory, defaultAudience, document, staffFile, childFile, onClose }: {
   data: DashboardData; categories: DocumentCategory[]; defaultCategory: DocumentCategory; defaultAudience: FileAudience; document?: CenterDocument;
   /** Upload straight into one staff member's own file, optionally for one of their credentials. */
   staffFile?: { staffId: string; credential?: string };
+  /** Upload straight onto one child's profile (directors). */
+  childFile?: { childId: string };
   onClose: () => void;
 }) {
   const user = useSession(state => state.user)!;
   const token = useSession(state => state.token)!;
   const upload = useUploadDocument();
   const update = useUpdateDocument();
-  const choices = staffFile ? staffFileChoices(user.role) : audienceChoices(user.role);
+  const choices = staffFile ? staffFileChoices(user.role) : childFile && user.role === 'admin' ? childFileChoices() : audienceChoices(user.role);
   const team = data.staff ?? [];
   const staffChoices = user.role === 'admin' ? team : team.filter(member => member.id === user.id);
   const [file, setFile] = useState<File | null>(null);
   const [form, setForm] = useState<FileDetails>(() => ({
     name: document?.name ?? '',
     category: document?.category ?? defaultCategory,
-    audience: document ? fileAudienceOf(document) : staffFile ? 'person' : defaultAudience,
+    audience: document ? fileAudienceOf(document) : staffFile ? 'person' : childFile ? 'admins' : defaultAudience,
     classroomId: document?.classroomId ?? data.classrooms[0]?.id,
-    childId: document?.childId ?? data.children[0]?.id,
+    childId: childFile?.childId ?? document?.childId ?? data.children[0]?.id,
     staffId: staffFile?.staffId ?? document?.staffId ?? (user.role === 'admin' ? team[0]?.id : user.id),
     credential: staffFile?.credential ?? document?.credential ?? '',
     note: document?.note ?? '',
@@ -52,6 +54,9 @@ export function FileForm({ data, categories, defaultCategory, defaultAudience, d
   const audienceAllowed = choices.some(choice => choice.value === form.audience) ? form.audience : choices[0]?.value ?? 'staff';
   // "Directors only" on a staff record keeps the file filed under that person.
   const keepsRecord = user.role === 'admin' && (!!staffFile || (!!document && isStaffRecord(document)));
+  // The same on a child's profile: filed under that child.
+  const keepsChildRecord = user.role === 'admin' && !keepsRecord && (!!childFile || (!!document && isChildRecord(document)));
+  const childOnFile = data.children.find(child => child.id === form.childId);
 
   const submit = async () => {
     setError('');
@@ -60,7 +65,7 @@ export function FileForm({ data, categories, defaultCategory, defaultAudience, d
       category: form.category,
       audience: audienceAllowed,
       ...(audienceAllowed === 'classroom' ? { classroomId: form.classroomId } : {}),
-      ...(audienceAllowed === 'family' ? { childId: form.childId } : {}),
+      ...(audienceAllowed === 'family' || (audienceAllowed === 'admins' && keepsChildRecord) ? { childId: form.childId } : {}),
       ...(audienceAllowed === 'person' || (audienceAllowed === 'admins' && keepsRecord) ? { staffId: form.staffId, ...(form.credential ? { credential: form.credential } : {}) } : {}),
       note: form.note?.trim() ?? '',
     };
@@ -90,7 +95,9 @@ export function FileForm({ data, categories, defaultCategory, defaultAudience, d
       {audienceAllowed === 'person' && !staffFile && staffChoices.length > 1 ? <label>Staff member<select required value={form.staffId ?? ''} onChange={event => setForm({ ...form, staffId: event.target.value, credential: '' })}>{staffChoices.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label> : null}
       {staffFile && audienceAllowed === 'admins' ? <small className="field-hint">Stays in {staffMember?.name.split(' ')[0] ?? 'their'}’s staff file, but only directors can open it.</small> : null}
       {(audienceAllowed === 'person' || (audienceAllowed === 'admins' && keepsRecord)) && credentialNames.length ? <label>For a credential (optional)<select value={form.credential ?? ''} onChange={event => setForm({ ...form, credential: event.target.value })}><option value="">Not for a credential</option>{credentialNames.map(name => <option key={name} value={name}>{name}</option>)}</select></label> : null}
-      {audienceAllowed === 'family' ? <label>Family of<select required value={form.childId ?? ''} onChange={event => setForm({ ...form, childId: event.target.value })}>{data.children.map(child => <option key={child.id} value={child.id}>{child.firstName} {child.lastName}</option>)}</select></label> : null}
+      {keepsChildRecord && audienceAllowed === 'admins' ? <small className="field-hint">Stays on {childOnFile?.firstName ?? 'the child'}’s profile, but only directors can open it.</small> : null}
+      {keepsChildRecord && audienceAllowed === 'family' ? <small className="field-hint">{childOnFile?.firstName ?? 'The child'}’s parents and teachers can open it too.</small> : null}
+      {audienceAllowed === 'family' && !childFile ? <label>Family of<select required value={form.childId ?? ''} onChange={event => setForm({ ...form, childId: event.target.value })}>{data.children.map(child => <option key={child.id} value={child.id}>{child.firstName} {child.lastName}</option>)}</select></label> : null}
       <label>Note (optional)<input maxLength={300} value={form.note ?? ''} onChange={event => setForm({ ...form, note: event.target.value })} placeholder="Please sign and return by Friday"/></label>
       {error ? <p className="form-error">{error}</p> : null}
       <div className="modal-actions">

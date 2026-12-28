@@ -35,6 +35,16 @@ export function audienceChoices(role: Role): { value: FileAudience; label: strin
 export const isStaffRecord = (document: Pick<CenterDocument, 'audience' | 'staffId'>) =>
   !!document.staffId && (document.audience === 'person' || document.audience === 'admins');
 
+/** Whether a file is kept on one child's profile: shared with their family, or directors only. */
+export const isChildRecord = (document: Pick<CenterDocument, 'audience' | 'childId'>) =>
+  !!document.childId && (document.audience === 'family' || document.audience === 'admins');
+
+/** The choices on a file kept on a child's profile. */
+export const childFileChoices = (): { value: FileAudience; label: string }[] => [
+  { value: 'admins', label: 'Directors only' },
+  { value: 'family', label: 'Their family and teachers' },
+];
+
 /** The choices on a file kept in one staff member's record. Teachers can only add to their own file. */
 export function staffFileChoices(role: Role): { value: FileAudience; label: string }[] {
   const own = { value: 'person' as const, label: role === 'admin' ? 'Them and directors' : 'Me and directors' };
@@ -46,7 +56,9 @@ export function sharedWith(document: CenterDocument, data: Pick<DashboardData, '
   const audience = fileAudienceOf(document);
   if (audience === 'admins') {
     const member = document.staffId ? data.staff?.find(item => item.id === document.staffId) : undefined;
-    return member ? `Directors only (${member.name}’s staff file)` : 'Directors only';
+    if (member) return `Directors only (${member.name}’s staff file)`;
+    const child = document.childId ? data.children.find(item => item.id === document.childId) : undefined;
+    return child ? `Directors only (${child.firstName} ${child.lastName}’s file)` : 'Directors only';
   }
   if (audience === 'person') {
     const member = data.staff?.find(item => item.id === document.staffId);

@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AnimatePresence } from 'framer-motion';
-import { BadgeCheck, Download, Eye, EyeOff, FileText, FolderOpen, Mail, Paperclip, Pencil, Phone, Printer, Share2, ShieldAlert, Timer, Trash2, Upload, UserPlus, Users, X } from 'lucide-react';
-import type { CenterDocument, DashboardData, InviteResult, StaffCredential, User } from '@compass/shared';
-import { DOCUMENT_CATEGORIES, formatMinutes, timeEntryMinutes, weekMondayOf } from '@compass/shared';
+import { BadgeCheck, BookOpenCheck, CalendarClock, Download, Eye, EyeOff, GraduationCap, FileText, FolderOpen, Mail, Paperclip, Pencil, Phone, Printer, Share2, ShieldAlert, Timer, Trash2, Upload, UserPlus, Users, X } from 'lucide-react';
+import type { CenterDocument, CredentialKind, DashboardData, EmploymentType, InviteResult, ShiftTimes, StaffCredential, StaffImmunization, User, Weekday, WorkSchedule } from '@compass/shared';
+import { CREDENTIAL_KIND_LABELS, CREDENTIAL_KINDS, DOCUMENT_CATEGORIES, formatMinutes, timeEntryMinutes, WEEKDAY_LABELS, WEEKDAYS, weekMondayOf } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
 import { FileForm } from '../../components/FileCabinet';
 import { useAddStaff, useAddTimeEntry, useDeleteDocument, useDeleteTimeEntry, useUpdateStaff } from '../../hooks/useCompass';
@@ -78,14 +78,58 @@ export function StaffFilesModal({ data, member, onClose }: { data: DashboardData
   </Modal>;
 }
 
+const dollars = (cents?: number) => cents === undefined ? '' : (cents / 100).toFixed(2);
+const toCents = (value: string) => value.trim() === '' ? undefined : Math.round(Number(value) * 100);
+const timeLabel = (time: string) => { const [h, m] = time.split(':').map(Number); return `${((h! + 11) % 12) + 1}:${String(m).padStart(2, '0')}${h! < 12 ? 'am' : 'pm'}`; };
+const DAY_SHORT: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+
+/** "Mon–Fri 7:00am–3:30pm · Sat 8:00am–12:00pm", joining days in a row with the same hours. */
+export function scheduleSummary(schedule?: WorkSchedule): string {
+  if (!schedule) return '';
+  const parts: string[] = [];
+  let run: Weekday[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    const shift = schedule[run[0]!]!;
+    parts.push(`${DAY_SHORT[run[0]!]}${run.length > 1 ? `–${DAY_SHORT[run.at(-1)!]}` : ''} ${timeLabel(shift.start)}–${timeLabel(shift.end)}`);
+    run = [];
+  };
+  for (const day of WEEKDAYS) {
+    const shift = schedule[day];
+    const last = run.at(-1);
+    if (shift && last && schedule[last]!.start === shift.start && schedule[last]!.end === shift.end) run.push(day);
+    else { flush(); if (shift) run = [day]; }
+  }
+  flush();
+  return parts.join(' · ');
+}
+
+const kindOf = (credential: StaffCredential): CredentialKind => credential.kind ?? 'credential';
+const KIND_ICON: Record<CredentialKind, ReactNode> = { credential: <BadgeCheck size={13}/>, training: <BookOpenCheck size={13}/>, education: <GraduationCap size={13}/> };
+
 function StaffModal({ data, member, onClose }: { data: DashboardData; member?: User; onClose: () => void }) {
   const create = useAddStaff();
   const update = useUpdateStaff();
-  const [form, setForm] = useState({ name: member?.name ?? '', email: member?.email ?? '', title: member?.title ?? 'Teacher', phone: member?.phone ?? '', classroomIds: member?.classroomIds ?? [], credentials: member?.credentials ?? [] });
+  const [form, setForm] = useState({
+    name: member?.name ?? '', email: member?.email ?? '', title: member?.title ?? 'Teacher', phone: member?.phone ?? '', classroomIds: member?.classroomIds ?? [], credentials: member?.credentials ?? [],
+    hiredOn: member?.hiredOn ?? todayIso(), endedOn: member?.endedOn ?? '', employment: member?.employment ?? '' as EmploymentType | '', schedule: member?.schedule ?? {} as WorkSchedule,
+  });
+  const [record, setRecord] = useState({
+    homeAddress: member?.staffPrivate?.homeAddress ?? '', payRate: dollars(member?.staffPrivate?.payRate), payBasis: member?.staffPrivate?.payBasis ?? 'hour' as 'hour' | 'year',
+    medicalNotes: member?.staffPrivate?.medicalNotes ?? '', immunizations: member?.staffPrivate?.immunizations ?? [] as StaffImmunization[], tbTestDate: member?.staffPrivate?.tbTestDate ?? '',
+  });
   const busy = create.isPending || update.isPending;
   const setCredential = (index: number, patch: Partial<StaffCredential>) => setForm(current => ({ ...current, credentials: current.credentials.map((credential, i) => i === index ? { ...credential, ...patch } : credential) }));
+  const addCredential = (kind: CredentialKind) => setForm(current => ({ ...current, credentials: [...current.credentials, { kind, name: '', issued: todayIso(), expires: kind === 'credential' ? oneYearOn() : '' }] }));
+  const setShift = (day: Weekday, shift: ShiftTimes | undefined) => setForm(current => {
+    const schedule = { ...current.schedule };
+    if (shift) schedule[day] = shift; else delete schedule[day];
+    return { ...current, schedule };
+  });
+  const setShot = (index: number, patch: Partial<StaffImmunization>) => setRecord(current => ({ ...current, immunizations: current.immunizations.map((shot, i) => i === index ? { ...shot, ...patch } : shot) }));
   const [invites, setInvites] = useState<InviteResult[] | null>(null);
   const [error, setError] = useState('');
+  const first = (member?.name ?? form.name).split(' ')[0] || 'this person';
   if (invites) return <Modal title={`${form.name} is on the team`} eyebrow="Center team" onClose={onClose}>
     <InviteNotice invites={invites}/>
     <div className="modal-actions"><Button className="button-primary" onClick={onClose}>Done</Button></div>
@@ -93,9 +137,18 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
   return <Modal title={member ? `Edit ${member.name}` : 'Add team member'} eyebrow="Center team" onClose={onClose} wide>
     <form className="stacked-form" onSubmit={async event => {
       event.preventDefault(); setError('');
+      if (record.payRate.trim() && !(Number(record.payRate) >= 0)) { setError('Enter the pay rate as a number, like 15.50.'); return; }
+      const staffPrivate = {
+        homeAddress: record.homeAddress.trim(), payRate: toCents(record.payRate), payBasis: record.payBasis, medicalNotes: record.medicalNotes.trim(),
+        immunizations: record.immunizations.filter(shot => shot.name.trim()), tbTestDate: record.tbTestDate,
+      };
+      const details = {
+        title: form.title, phone: form.phone, classroomIds: form.classroomIds, credentials: form.credentials.map(credential => kindOf(credential) === 'education' ? { ...credential, expires: '' } : credential),
+        hiredOn: form.hiredOn, endedOn: form.endedOn, employment: form.employment || null, schedule: form.schedule, staffPrivate,
+      };
       try {
-        if (member) { await update.mutateAsync({ staffId: member.id, name: form.name.trim(), title: form.title, phone: form.phone, classroomIds: form.classroomIds, credentials: form.credentials }); onClose(); return; }
-        const sent = invitesFrom(await create.mutateAsync(form)).filter(invite => invite.status !== 'skipped');
+        if (member) { await update.mutateAsync({ staffId: member.id, name: form.name.trim(), ...details }); onClose(); return; }
+        const sent = invitesFrom(await create.mutateAsync({ name: form.name, email: form.email, ...details })).filter(invite => invite.status !== 'skipped');
         if (sent.length) setInvites(sent); else onClose();
       } catch (err) { setError(err instanceof Error ? err.message : 'Could not save this team member.'); }
     }}>
@@ -108,21 +161,63 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
         <label>Title<input maxLength={60} value={form.title} onChange={event => setForm({ ...form, title: event.target.value })}/></label>
         <label>Phone<input maxLength={30} value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })}/></label>
       </div>
+      <fieldset className="mini-fieldset"><legend>Employment</legend>
+        <div className="form-row form-row-3">
+          <label>Hire date<input type="date" value={form.hiredOn} onChange={event => setForm({ ...form, hiredOn: event.target.value })}/></label>
+          <label>End date<input type="date" value={form.endedOn} min={form.hiredOn || undefined} onChange={event => setForm({ ...form, endedOn: event.target.value })}/></label>
+          <label>Full time or part time<select value={form.employment} onChange={event => setForm({ ...form, employment: event.target.value as EmploymentType | '' })}><option value="">Not set</option><option value="full_time">Full time</option><option value="part_time">Part time</option></select></label>
+        </div>
+        <small className="field-hint">Leave the end date blank while {first} still works here.</small>
+      </fieldset>
+      <fieldset className="mini-fieldset"><legend>Work schedule</legend>
+        <div className="schedule-grid">{WEEKDAYS.map(day => { const shift = form.schedule[day]; return <div className="schedule-row" key={day}>
+          <label className="checkbox-chip"><input type="checkbox" checked={!!shift} onChange={event => setShift(day, event.target.checked ? { start: '07:30', end: '16:00' } : undefined)}/>{WEEKDAY_LABELS[day]}</label>
+          {shift ? <>
+            <input type="time" aria-label={`${WEEKDAY_LABELS[day]} start`} required value={shift.start} onChange={event => setShift(day, { ...shift, start: event.target.value })}/>
+            <input type="time" aria-label={`${WEEKDAY_LABELS[day]} end`} required value={shift.end} min={shift.start} onChange={event => setShift(day, { ...shift, end: event.target.value })}/>
+          </> : <small className="schedule-off">Off</small>}
+        </div>; })}</div>
+      </fieldset>
       <fieldset className="mini-fieldset"><legend>Classrooms</legend>
         <div className="checkbox-row">{data.classrooms.map(room => <label key={room.id} className="checkbox-chip">
           <input type="checkbox" checked={form.classroomIds.includes(room.id)} onChange={event => setForm({ ...form, classroomIds: event.target.checked ? [...form.classroomIds, room.id] : form.classroomIds.filter(id => id !== room.id) })}/>
           {room.name}
         </label>)}</div>
       </fieldset>
-      <fieldset className="mini-fieldset"><legend>Credentials</legend>
-        {form.credentials.map((credential, index) => <div className="credential-edit-row" key={index}>
-          <label>Credential<input required maxLength={80} value={credential.name} onChange={event => setCredential(index, { name: event.target.value })} placeholder="CPR & First Aid"/></label>
-          <label>Issued<input type="date" value={credential.issued} onChange={event => setCredential(index, { issued: event.target.value })}/></label>
-          <label>Expires<input type="date" value={credential.expires} min={credential.issued || undefined} onChange={event => setCredential(index, { expires: event.target.value })}/></label>
-          <button type="button" className="icon-button credential-remove" aria-label={`Remove ${credential.name || 'this credential'}`} onClick={() => setForm(current => ({ ...current, credentials: current.credentials.filter((_, i) => i !== index) }))}><X size={16}/></button>
-        </div>)}
-        <Button type="button" className="button-ghost button-compact" onClick={() => setForm({ ...form, credentials: [...form.credentials, { name: '', issued: todayIso(), expires: oneYearOn() }] })}>+ Add credential</Button>
-        {member ? <p className="field-hint">To keep a copy of a certificate, save here, then use Files on {member.name.split(' ')[0]}’s card.</p> : null}
+      <fieldset className="mini-fieldset"><legend>Credentials, trainings and education</legend>
+        {form.credentials.map((credential, index) => { const kind = kindOf(credential); return <div className="credential-edit-row" key={index}>
+          <label>Type<select value={kind} onChange={event => { const next = event.target.value as CredentialKind; setCredential(index, { kind: next, ...(next === 'education' ? { expires: '' } : {}) }); }}>{CREDENTIAL_KINDS.map(option => <option key={option} value={option}>{CREDENTIAL_KIND_LABELS[option]}</option>)}</select></label>
+          <label>Name<input required maxLength={80} value={credential.name} onChange={event => setCredential(index, { name: event.target.value })} placeholder={kind === 'education' ? 'High school diploma' : kind === 'training' ? 'Child abuse recognition' : 'CPR & First Aid'}/></label>
+          <label>{kind === 'credential' ? 'Issued' : 'Completed'}<input type="date" value={credential.issued} onChange={event => setCredential(index, { issued: event.target.value })}/></label>
+          {kind === 'education' ? <span className="credential-no-expiry">Never expires</span>
+            : <label>Expires<input type="date" value={credential.expires} min={credential.issued || undefined} onChange={event => setCredential(index, { expires: event.target.value })} title="Leave blank if it doesn’t expire"/></label>}
+          <button type="button" className="icon-button credential-remove" aria-label={`Remove ${credential.name || 'this item'}`} onClick={() => setForm(current => ({ ...current, credentials: current.credentials.filter((_, i) => i !== index) }))}><X size={16}/></button>
+        </div>; })}
+        <div className="checkbox-row">
+          <Button type="button" className="button-ghost button-compact" onClick={() => addCredential('credential')}>+ Add credential</Button>
+          <Button type="button" className="button-ghost button-compact" onClick={() => addCredential('training')}>+ Add training</Button>
+          <Button type="button" className="button-ghost button-compact" onClick={() => addCredential('education')}>+ Add diploma or degree</Button>
+        </div>
+        <p className="field-hint">Leave Expires blank for anything that doesn’t expire.{member ? ` To keep a copy of a certificate, save here, then use Files on ${member.name.split(' ')[0]}’s card.` : ''}</p>
+      </fieldset>
+      <fieldset className="mini-fieldset private-fieldset"><legend><EyeOff size={12}/> Directors only</legend>
+        <p className="field-hint">Only directors can see this section. Teachers, {first} included, and families never do.</p>
+        <label>Home address<input maxLength={200} value={record.homeAddress} onChange={event => setRecord({ ...record, homeAddress: event.target.value })} placeholder="Street, city, state, ZIP"/></label>
+        <div className="form-row form-row-3">
+          <label>Pay rate (USD)<input inputMode="decimal" maxLength={12} value={record.payRate} onChange={event => setRecord({ ...record, payRate: event.target.value.replace(/[^\d.]/g, '') })} placeholder="15.50"/></label>
+          <label>Paid<select value={record.payBasis} onChange={event => setRecord({ ...record, payBasis: event.target.value as 'hour' | 'year' })}><option value="hour">Per hour</option><option value="year">Per year (salary)</option></select></label>
+          <label>TB test date<input type="date" max={todayIso()} value={record.tbTestDate} onChange={event => setRecord({ ...record, tbTestDate: event.target.value })}/></label>
+        </div>
+        <label>Medical information<textarea rows={3} maxLength={1000} value={record.medicalNotes} onChange={event => setRecord({ ...record, medicalNotes: event.target.value })} placeholder="Allergies, conditions or anything the center should know in an emergency"/></label>
+        <div className="staff-immunizations">
+          <small className="field-label">Immunizations</small>
+          {record.immunizations.map((shot, index) => <div className="immunization-edit-row" key={index}>
+            <input aria-label="Immunization" maxLength={80} required value={shot.name} onChange={event => setShot(index, { name: event.target.value })} placeholder="Flu, Tdap, MMR…"/>
+            <input aria-label="Immunization date" type="date" max={todayIso()} value={shot.date} onChange={event => setShot(index, { date: event.target.value })}/>
+            <button type="button" className="icon-button" aria-label={`Remove ${shot.name || 'this immunization'}`} onClick={() => setRecord(current => ({ ...current, immunizations: current.immunizations.filter((_, i) => i !== index) }))}><X size={16}/></button>
+          </div>)}
+          <Button type="button" className="button-ghost button-compact" onClick={() => setRecord(current => ({ ...current, immunizations: [...current.immunizations, { name: '', date: '' }] }))}>+ Add immunization</Button>
+        </div>
       </fieldset>
       {error ? <div className="form-error" role="alert">{error}</div> : null}
       <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-primary" disabled={busy}>{busy ? 'Saving…' : member ? 'Save changes' : 'Add team member'}</Button></div>
@@ -261,10 +356,13 @@ export function StaffTab({ data }: { data: DashboardData }) {
         <span><Mail size={13}/> {member.email}</span>
         {member.phone ? <span><Phone size={13}/> {member.phone}</span> : null}
         <span><Users size={13}/> {member.classroomIds.map(id => roomName(data, id)).join(', ') || 'Center-wide'}</span>
-        {member.hiredOn ? <span>Joined {fmtDate(member.hiredOn)}</span> : null}
+        {member.employment ? <span>{member.employment === 'full_time' ? 'Full time' : 'Part time'}</span> : null}
+        {member.hiredOn ? <span>Hired {fmtDate(member.hiredOn)}</span> : null}
+        {member.endedOn ? <span className="staff-ended">{member.endedOn > todayIso() ? 'Last day' : 'Left'} {fmtDate(member.endedOn)}</span> : null}
+        {member.schedule && scheduleSummary(member.schedule) ? <span><CalendarClock size={13}/> {scheduleSummary(member.schedule)}</span> : null}
         {member.role !== 'admin' ? <ResendInviteButton userId={member.id}/> : null}
       </div>
-      <div className="credential-list">{(member.credentials ?? []).map(credential => <span key={credential.name + credential.expires} className={`credential-chip tone-${credentialTone(credential)}`}><BadgeCheck size={13}/>{credential.name}{credential.expires ? <small>exp {fmtDate(credential.expires)}</small> : null}{staffFilesOf(data, member.id).some(document => document.credential === credential.name) ? <Paperclip size={12} aria-label="Copy on file"/> : null}</span>)}
+      <div className="credential-list">{(member.credentials ?? []).map(credential => <span key={credential.name + credential.expires} className={`credential-chip tone-${credentialTone(credential)}`} title={CREDENTIAL_KIND_LABELS[kindOf(credential)]}>{KIND_ICON[kindOf(credential)]}{credential.name}{credential.expires ? <small>exp {fmtDate(credential.expires)}</small> : null}{staffFilesOf(data, member.id).some(document => document.credential === credential.name) ? <Paperclip size={12} aria-label="Copy on file"/> : null}</span>)}
       {!member.credentials?.length ? <p className="empty-note">No credentials on file yet.</p> : null}</div>
     </article>)}</section>
 

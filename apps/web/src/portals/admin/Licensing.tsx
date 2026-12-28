@@ -246,7 +246,7 @@ export function LicensingTab({ data, onUpgrade }: { data: DashboardData; onUpgra
           <tbody>{staffComplianceRows(data).map(({ member, credentials, expired, expiring, status }) => <tr key={member.id}>
             <td><b>{member.name}</b></td>
             <td>{member.title ?? '—'}</td>
-            <td className="note-cell">{credentials.length ? credentials.map(credential => `${credential.name} (exp ${fmtShortDate(credential.expires)})`).join(' · ') : 'None on file'}</td>
+            <td className="note-cell">{credentials.length ? credentials.map(credential => `${credential.name} (${credential.expires ? `exp ${fmtShortDate(credential.expires)}` : 'no expiration'})`).join(' · ') : 'None on file'}</td>
             <td>{status === 'compliant' ? pill('good', 'compliant') : status === 'expiring' ? pill('warn', `${expiring.length} expiring soon`) : pill('bad', `${expired.length} expired`)}</td>
           </tr>)}</tbody>
         </table></div>

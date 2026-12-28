@@ -216,7 +216,7 @@ function staffCompliance(data: ReportSource, now: Date): ReportTable {
   return {
     title: 'Staff Credentials & Compliance', subtitle: 'Credentials and expirations for licensing review',
     columns: ['Team member', 'Title', 'Hired', 'Credentials', 'Expired', 'Expiring ≤30 days', 'Status'],
-    rows: staffComplianceRows(data, now).map(({ member, credentials, expired, expiring, status }) => [member.name, member.title ?? '—', member.hiredOn ? reportDate(member.hiredOn) : '—', credentials.map(credential => `${credential.name} (exp ${reportDate(credential.expires)})`).join('; ') || 'None on file', expired.length, expiring.length, status.replace('_', ' ')]),
+    rows: staffComplianceRows(data, now).map(({ member, credentials, expired, expiring, status }) => [member.name, member.title ?? '—', member.hiredOn ? reportDate(member.hiredOn) : '—', credentials.map(credential => `${credential.name} (${credential.expires ? `exp ${reportDate(credential.expires)}` : 'no expiration'})`).join('; ') || 'None on file', expired.length, expiring.length, status.replace('_', ' ')]),
   };
 }
 

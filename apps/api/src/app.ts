@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
 import type { Activity, AttendanceStatus, CacfpClaim, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
-import { buildAdvancedReport, isAdvancedReport, STANDARD_CHECKLISTS, subscriptionLock, weekMondayOf, type TrainingView } from '@compass/shared';
+import { buildAdvancedReport, isAdvancedReport, STANDARD_CHECKLISTS, subscriptionLock, weekMondayOf, withoutPrivate, type TrainingView } from '@compass/shared';
 import { currentAccess, requireFeature, supportContact } from './planAccess';
 import { allow, authenticate, bearerToken, centerScope, roleFromToken, type AuthRequest } from './auth';
 import { store, today } from './store';
@@ -42,15 +42,38 @@ const childUpdateSchema = z.object({
   subsidy: subsidySchema.nullable().optional(),
 });
 const enrollmentChildSchema = z.object({ name: z.string().min(1).max(80), birthday: z.string().min(4).max(20), classroomId: z.string() });
-const enrollmentGuardianSchema = z.object({ name: z.string().min(1).max(80), relationship: z.string().min(1).max(40), phone: z.string().max(30), email: z.string().max(120).optional(), workAddress: z.string().max(160).optional() });
+const enrollmentGuardianSchema = z.object({ name: z.string().trim().min(1).max(80), relationship: z.string().trim().min(1).max(40), phone: z.string().max(30), email: z.string().trim().max(120).optional(), employer: z.string().trim().max(120).optional(), employerPhone: z.string().trim().max(30).optional(), workAddress: z.string().trim().max(160).optional() });
 const enrollmentCreateSchema = z.object({
   homeAddress: z.string().max(160), guardians: z.array(enrollmentGuardianSchema).min(1).max(4),
   children: z.array(enrollmentChildSchema).min(1).max(8), requestedStart: z.string().max(20), notes: z.string().max(400).optional(),
 });
-const enrollmentUpdateSchema = z.object({ status: z.enum(['inquiry', 'toured', 'waitlist', 'approved', 'enrolled', 'declined']).optional(), notes: z.string().max(400).optional() });
-const credentialSchema = z.object({ name: z.string().min(1).max(80), issued: z.string().max(20), expires: z.string().max(20) });
-const staffCreateSchema = z.object({ name: z.string().min(1).max(80), email: z.string().email(), title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(12).optional() });
-const staffUpdateSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(12).optional() });
+const enrollmentUpdateSchema = z.object({
+  status: z.enum(['inquiry', 'toured', 'waitlist', 'approved', 'enrolled', 'declined']).optional(), notes: z.string().max(400).optional(),
+  // Editing the family file, before or after enrollment.
+  homeAddress: z.string().max(160).optional(), requestedStart: z.string().max(20).optional(),
+  guardians: z.array(enrollmentGuardianSchema).min(1).max(4).optional(), children: z.array(enrollmentChildSchema).min(1).max(8).optional(),
+});
+const credentialSchema = z.object({ name: z.string().trim().min(1).max(80), issued: z.string().max(20), expires: z.string().max(20), kind: z.enum(['education', 'credential', 'training']).optional() })
+  // A diploma or degree never expires.
+  .transform(credential => credential.kind === 'education' ? { ...credential, expires: '' } : credential);
+const dateOrBlank = z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-08-15.'), z.literal('')]);
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 07:30.');
+const shiftSchema = z.object({ start: clockTime, end: clockTime }).refine(shift => shift.end > shift.start, 'A shift has to end after it starts.');
+const scheduleSchema = z.object({ mon: shiftSchema, tue: shiftSchema, wed: shiftSchema, thu: shiftSchema, fri: shiftSchema, sat: shiftSchema, sun: shiftSchema }).partial();
+const staffPrivateSchema = z.object({
+  homeAddress: z.string().trim().max(200).optional(),
+  payRate: z.number().int().min(0).max(100_000_000).optional(), payBasis: z.enum(['hour', 'year']).optional(),
+  medicalNotes: z.string().trim().max(1000).optional(),
+  immunizations: z.array(z.object({ name: z.string().trim().min(1).max(80), date: dateOrBlank })).max(20).optional(),
+  tbTestDate: dateOrBlank.optional(),
+});
+const staffDetailsSchema = z.object({
+  title: z.string().max(60).optional(), phone: z.string().max(30).optional(), classroomIds: z.array(z.string()).max(6).optional(), credentials: z.array(credentialSchema).max(30).optional(),
+  hiredOn: dateOrBlank.optional(), endedOn: dateOrBlank.optional(), employment: z.enum(['full_time', 'part_time']).nullable().optional(),
+  schedule: scheduleSchema.optional(), staffPrivate: staffPrivateSchema.optional(),
+});
+const staffCreateSchema = staffDetailsSchema.extend({ name: z.string().trim().min(1).max(80), email: z.string().trim().email() });
+const staffUpdateSchema = staffDetailsSchema.extend({ name: z.string().trim().min(1).max(80).optional() });
 const mealSchema = z.object({ date: z.string().min(8).max(10), meal: z.enum(['breakfast', 'lunch', 'snack']), childCount: z.number().int().min(0).max(500), adultCount: z.number().int().min(0).max(100) });
 const eventSchema = z.object({ title: z.string().min(1).max(120), date: z.string().min(8).max(10), time: z.string().max(40).optional(), detail: z.string().max(300).optional(), attendees: z.number().int().min(0).max(1000).optional() });
 // dataUrl length cap keeps uploads under Vercel's serverless body limit (~4.5 MB).
@@ -156,7 +179,8 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
   const messages = data.messages.filter(message => user.role === 'admin' || message.senderId === user.id || message.recipientIds.includes(user.id) || visibleChildIds.includes(message.childId));
   const invoices = user.role === 'admin' ? data.invoices : user.role === 'parent' ? data.invoices.filter(invoice => invoice.guardianId === user.id) : [];
   const curriculum = user.role === 'parent' ? [] : data.curriculum.filter(item => user.role === 'admin' || roomIds.includes(item.classroomId));
-  const staff = user.role === 'admin' ? data.users.filter(item => item.role !== 'parent') : data.users.filter(item => (user.role === 'teacher' && item.id === user.id) || (item.role === 'teacher' && item.classroomIds.some(id => roomIds.includes(id))));
+  // Home address, pay and health records (staffPrivate) go to directors only.
+  const staff = user.role === 'admin' ? data.users.filter(item => item.role !== 'parent') : data.users.filter(item => (user.role === 'teacher' && item.id === user.id) || (item.role === 'teacher' && item.classroomIds.some(id => roomIds.includes(id)))).map(withoutPrivate);
   const revenueCollected = invoices.filter(invoice => invoice.status === 'paid').reduce((sum, invoice) => sum + invoice.amount, 0);
   const revenueOutstanding = invoices.filter(invoice => invoice.status !== 'paid').reduce((sum, invoice) => sum + invoice.amount, 0);
   const enrollments = user.role === 'admin' ? data.enrollments : [];
@@ -194,6 +218,41 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
       revenueCollected, revenueOutstanding,
     },
   };
+}
+
+type StaffDetails = z.infer<typeof staffDetailsSchema>;
+
+/**
+ * The child records an enrolled family file made. Files enrolled before
+ * childIds was kept are matched by each child's full name and birthday.
+ */
+function enrolledChildren(application: EnrollmentApplication): Child[] {
+  const children = store().children.filter(child => child.centerId === application.centerId);
+  if (application.childIds?.length) return children.filter(child => application.childIds!.includes(child.id));
+  const key = (name: string, birthday: string) => `${name.replace(/\s+/g, ' ').trim().toLowerCase()}|${birthday}`;
+  const wanted = new Set(application.children.map(child => key(child.name, child.birthday)));
+  return children.filter(child => wanted.has(key(`${child.firstName} ${child.lastName === '—' ? '' : child.lastName}`, child.birthday)));
+}
+
+/** Copies the staff details a director sent onto the team member. Blank dates and text clear the field. */
+function applyStaffDetails(member: User, body: StaffDetails) {
+  if (body.title !== undefined) member.title = body.title;
+  if (body.phone !== undefined) member.phone = body.phone;
+  if (body.credentials !== undefined) member.credentials = body.credentials;
+  if (body.hiredOn !== undefined) { if (body.hiredOn) member.hiredOn = body.hiredOn; else delete member.hiredOn; }
+  if (body.endedOn !== undefined) { if (body.endedOn) member.endedOn = body.endedOn; else delete member.endedOn; }
+  if (body.employment !== undefined) { if (body.employment) member.employment = body.employment; else delete member.employment; }
+  if (body.schedule !== undefined) { if (Object.keys(body.schedule).length) member.schedule = body.schedule; else delete member.schedule; }
+  // The private record is sent whole, so a field left out is cleared.
+  if (body.staffPrivate !== undefined) {
+    const next = { ...body.staffPrivate };
+    for (const key of Object.keys(next) as (keyof typeof next)[]) {
+      const value = next[key];
+      if (value === '' || value === undefined || (Array.isArray(value) && !value.length)) delete next[key];
+    }
+    if (next.payRate === undefined) delete next.payBasis;
+    if (Object.keys(next).length) member.staffPrivate = next; else delete member.staffPrivate;
+  }
 }
 
 export interface AppOptions {
@@ -267,7 +326,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   app.use('/api', lockedCenterGuard(req => { const token = bearerToken(req); return token ? roleFromToken(token) : undefined; }));
   registerSubscriptionRoutes(app, accounts, subscriptions, (event, payload) => broadcast(event, payload));
 
-  app.get('/api/auth/me', authenticate, (req: AuthRequest, res) => res.json({ user: req.user }));
+  app.get('/api/auth/me', authenticate, (req: AuthRequest, res) => res.json({ user: withoutPrivate(req.user!) }));
   app.get('/api/dashboard', authenticate, (req: AuthRequest, res) => {
     // Recurring billing: with auto-billing on, the week's tuition invoices
     // materialize lazily on any dashboard load — no scheduler required.
@@ -533,8 +592,37 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       const overLimit = overChildLimit(application.children.length);
       if (overLimit) return res.status(409).json({ error: 'plan_limit', message: overLimit });
     }
+    const enrolled = application.status === 'enrolled';
+    // Children's details move to their own child records once the family is enrolled.
+    if (body.children && enrolled) return res.status(409).json({ error: 'conflict', message: 'This family is enrolled. Change each child’s details on the Children page.' });
+    if (body.children && !body.children.every(child => store().classrooms.some(room => room.id === child.classroomId && room.centerId === req.user!.centerId))) return res.status(404).json({ error: 'not_found', message: 'Classroom not found.' });
+    // A guardian on an enrolled family may have a parent login, so the file keeps every guardian it has.
+    if (body.guardians && enrolled && body.guardians.length < application.guardians.length) return res.status(409).json({ error: 'conflict', message: 'An enrolled family keeps every guardian on file. You can change their details or add another.' });
     if (body.notes !== undefined) application.notes = body.notes;
+    if (body.homeAddress !== undefined) application.homeAddress = body.homeAddress;
+    if (body.requestedStart !== undefined) application.requestedStart = body.requestedStart;
+    if (body.children) application.children = body.children;
     const invites: InviteOutcome[] = [];
+    if (body.guardians) {
+      const knownEmails = new Set(application.guardians.map(guardian => guardian.email?.trim().toLowerCase()).filter(Boolean));
+      application.guardians = body.guardians;
+      if (enrolled) {
+        // Keep the family's child records in step, and give a guardian who
+        // now has an email a parent login, as enrolling would have.
+        const primary = application.guardians[0]!;
+        for (const child of enrolledChildren(application)) {
+          child.guardianName = primary.name;
+          child.guardianPhone = primary.phone;
+          for (const guardian of application.guardians) {
+            const email = guardian.email?.trim() ?? '';
+            if (!email || knownEmails.has(email.toLowerCase()) || !z.string().email().safeParse(email).success) continue;
+            const { user, created } = linkGuardian(child, { name: guardian.name, email });
+            if (created) invites.push(await tryInvite(accounts, req, user));
+          }
+          broadcast('data:updated', { type: 'child', id: child.id });
+        }
+      }
+    }
     if (body.status && body.status !== application.status) {
       application.status = body.status;
       // Enrolling the family creates a record for every child on the
@@ -542,6 +630,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       // registration fee, and all sharing the same guardian file.
       if (body.status === 'enrolled') {
         const primary = application.guardians[0]!;
+        application.childIds = [];
         for (const enrollee of application.children) {
           const [firstName, ...rest] = enrollee.name.split(' ');
           const child: Child = {
@@ -552,6 +641,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
             medical: { physician: '', physicianPhone: '', conditions: 'None reported', medications: 'None', lastPhysical: '', immunizations: [], emergencyContacts: application.guardians.map(guardian => ({ name: guardian.name, relation: guardian.relationship, phone: guardian.phone })) },
           };
           store().children.push(child);
+          application.childIds.push(child.id);
           const room = store().classrooms.find(item => item.id === enrollee.classroomId);
           if (room && room.rates.registrationFee > 0) {
             const due = new Date(); due.setDate(due.getDate() + 14);
@@ -577,8 +667,9 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     const member: User = {
       id: uid('user'), centerId: req.user!.centerId, name: body.name, email: body.email, role: 'teacher',
       avatar: initials(body.name),
-      classroomIds: body.classroomIds ?? [], childIds: [], title: body.title ?? 'Teacher', phone: body.phone, hiredOn: today(), credentials: body.credentials ?? [],
+      classroomIds: body.classroomIds ?? [], childIds: [], title: body.title ?? 'Teacher', phone: body.phone, hiredOn: body.hiredOn || today(), credentials: body.credentials ?? [],
     };
+    applyStaffDetails(member, { ...body, hiredOn: undefined, classroomIds: undefined, title: undefined, phone: undefined, credentials: undefined });
     store().users.push(member);
     member.classroomIds.forEach(roomId => { const room = store().classrooms.find(item => item.id === roomId); if (room && !room.teacherIds.includes(member.id)) room.teacherIds.push(member.id); });
     const invite = await tryInvite(accounts, req, member);
@@ -596,9 +687,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       member.classroomIds = body.classroomIds;
     }
     if (body.name !== undefined && body.name !== member.name) { member.name = body.name; member.avatar = initials(body.name); }
-    if (body.title !== undefined) member.title = body.title;
-    if (body.phone !== undefined) member.phone = body.phone;
-    if (body.credentials !== undefined) member.credentials = body.credentials;
+    applyStaffDetails(member, body);
     broadcast('data:updated', { type: 'staff', id: member.id });
     return res.json(member);
   });

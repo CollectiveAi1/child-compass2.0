@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
-import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, ShopCatalog, TrainingView } from '@compass/shared';
+import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, EmploymentType, WorkSchedule, StaffPrivateRecord, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, ShopCatalog, TrainingView } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
 import { uploadCenterFile, type FileDetails } from '../lib/files';
 import { useSession } from '../lib/session';
@@ -93,18 +93,19 @@ export const usePayment = () => useCompassMutation<{ invoiceId: string; sourceId
 export interface NewChildInput { firstName: string; lastName: string; birthday: string; classroomId: string; guardianName?: string; guardianPhone?: string; guardianEmail?: string; allergies?: string[]; notes?: string; authorizedPickup?: string[] }
 export interface ChildUpdateInput { childId: string; firstName?: string; lastName?: string; classroomId?: string; guardianName?: string; guardianPhone?: string; allergies?: string[]; notes?: string; authorizedPickup?: string[]; medical?: ChildMedical; subsidy?: ChildSubsidy | null }
 export interface NewEnrollmentInput { homeAddress: string; guardians: EnrollmentGuardian[]; children: EnrollmentChild[]; requestedStart: string; notes?: string }
-export interface NewStaffInput { name: string; email: string; title?: string; phone?: string; classroomIds?: string[]; credentials?: StaffCredential[] }
+export interface StaffDetailsInput { title?: string; phone?: string; classroomIds?: string[]; credentials?: StaffCredential[]; hiredOn?: string; endedOn?: string; employment?: EmploymentType | null; schedule?: WorkSchedule; staffPrivate?: Omit<StaffPrivateRecord, 'payRate'> & { payRate?: number } }
+export interface NewStaffInput extends StaffDetailsInput { name: string; email: string }
 
 export const useAddChild = () => useCompassMutation<NewChildInput>(() => '/children', 'POST', v => v);
 export const useUpdateChild = () => useCompassMutation<ChildUpdateInput>(v => `/children/${v.childId}`, 'PATCH', ({ childId: _childId, ...rest }) => rest);
 export const useAddEnrollment = () => useCompassMutation<NewEnrollmentInput>(() => '/enrollments', 'POST', v => v);
-export const useUpdateEnrollment = () => useCompassMutation<{ enrollmentId: string; status?: string; notes?: string }>(v => `/enrollments/${v.enrollmentId}`, 'PATCH', ({ enrollmentId: _id, ...rest }) => rest);
+export const useUpdateEnrollment = () => useCompassMutation<{ enrollmentId: string; status?: string; notes?: string; homeAddress?: string; requestedStart?: string; guardians?: EnrollmentGuardian[]; children?: EnrollmentChild[] }>(v => `/enrollments/${v.enrollmentId}`, 'PATCH', ({ enrollmentId: _id, ...rest }) => rest);
 export const useAddEnrollmentChild = () => useCompassMutation<{ enrollmentId: string } & EnrollmentChild>(v => `/enrollments/${v.enrollmentId}/children`, 'POST', ({ enrollmentId: _id, ...rest }) => rest);
 export const useAddEnrollmentGuardian = () => useCompassMutation<{ enrollmentId: string } & EnrollmentGuardian>(v => `/enrollments/${v.enrollmentId}/guardians`, 'POST', ({ enrollmentId: _id, ...rest }) => rest);
 export const useAddStaff = () => useCompassMutation<NewStaffInput>(() => '/staff', 'POST', v => v);
 export const useInviteGuardian = () => useCompassMutation<{ childId: string; name: string; email: string }>(v => `/children/${v.childId}/guardians`, 'POST', ({ childId: _id, ...rest }) => rest);
 export const useResendInvite = () => useCompassMutation<{ userId: string }>(v => `/users/${v.userId}/invite`, 'POST', () => ({}));
-export const useUpdateStaff = () => useCompassMutation<{ staffId: string; name?: string; title?: string; phone?: string; classroomIds?: string[]; credentials?: StaffCredential[] }>(v => `/staff/${v.staffId}`, 'PATCH', ({ staffId: _id, ...rest }) => rest);
+export const useUpdateStaff = () => useCompassMutation<StaffDetailsInput & { staffId: string; name?: string }>(v => `/staff/${v.staffId}`, 'PATCH', ({ staffId: _id, ...rest }) => rest);
 export const useRecordMeal = () => useCompassMutation<{ date: string; meal: MealType; childCount: number; adultCount: number }>(() => '/meals', 'POST', v => v);
 export const useAddEvent = () => useCompassMutation<{ title: string; date: string; time?: string; detail?: string; attendees?: number }>(() => '/events', 'POST', v => v);
 export const useDeleteEvent = () => useCompassMutation<{ eventId: string }>(v => `/events/${v.eventId}`, 'DELETE', () => ({}));
