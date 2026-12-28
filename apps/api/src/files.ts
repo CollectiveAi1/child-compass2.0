@@ -187,6 +187,13 @@ function checkSharing(user: User, sharing: Sharing): { value: Pick<CenterDocumen
     return { value: { audience: 'family', childId: child.id } };
   }
   if (sharing.audience === 'everyone' && user.role !== 'admin') return { error: 'Only directors can share a file with every family.' };
+  // A director can keep a file on a staff member's record but hide it from
+  // them (a reference letter, a write-up): directors only, filed under staffId.
+  if (sharing.audience === 'admins' && sharing.staffId && user.role === 'admin') {
+    const member = data.users.find(item => item.id === sharing.staffId && item.centerId === user.centerId && item.role !== 'parent');
+    if (!member) return { error: 'Pick the staff member this file belongs to.' };
+    return { value: { audience: 'admins', staffId: member.id, ...(sharing.credential ? { credential: sharing.credential } : {}) } };
+  }
   return { value: { audience: sharing.audience } };
 }
 

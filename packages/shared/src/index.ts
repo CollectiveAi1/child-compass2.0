@@ -446,7 +446,7 @@ export const DOCUMENT_CATEGORIES: DocumentCategory[] = ['forms', 'policies', 'ne
 /**
  * Who can open a center file, besides directors (who see every file) and the
  * person who uploaded it.
- * - admins: directors only
+ * - admins: directors only (with staffId, kept on that staff member's record but hidden from them)
  * - staff: directors and every teacher
  * - everyone: all staff and every family at the center
  * - classroom: that classroom's teachers and families (classroomId)
@@ -470,7 +470,7 @@ export interface CenterDocument {
   audience?: FileAudience;
   classroomId?: string;
   childId?: string;
-  /** For a staff member's own file (audience person): whose file it is. */
+  /** For a staff member's own file (audience person, or admins when directors keep it from them): whose file it is. */
   staffId?: string;
   /** For a staff member's file: the credential it proves, by name (e.g. "CPR & First Aid"). */
   credential?: string;
