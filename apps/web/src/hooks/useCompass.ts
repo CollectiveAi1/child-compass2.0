@@ -6,6 +6,7 @@ import type { CacfpExpense, CacfpFlagCode, CacfpMenu, CacfpProfile, CacfpService
 import type { ActivityPhotoLink, ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, EmploymentType, WorkSchedule, StaffPrivateRecord, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, ShopCatalog, TrainingView } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
 import { uploadCenterFile, type FileDetails } from '../lib/files';
+import { goToSquare } from '../lib/squareConnect';
 import { useSession } from '../lib/session';
 
 const POLL_INTERVAL = 15_000;
@@ -142,6 +143,19 @@ export const useUpdateDocument = () => useCompassMutation<{ documentId: string; 
 export const useDeleteDocument = () => useCompassMutation<{ documentId: string }>(v => `/documents/${v.documentId}`, 'DELETE', () => ({}));
 export const useCreateInvoice = () => useCompassMutation<{ childId: string; amount: number; dueDate: string; description: string }>(() => '/invoices', 'POST', v => v);
 export const useRecordPayment = () => useCompassMutation<{ invoiceId: string; method: string; reference?: string; amount?: number }>(v => `/invoices/${v.invoiceId}/record-payment`, 'POST', ({ invoiceId: _id, ...rest }) => rest);
+// Connect Square: the server hands out a two-minute ticket, and the browser
+// takes it to Square's permission page in a form post (see lib/squareConnect.ts).
+export function useConnectSquare() {
+  const token = useSession(state => state.token)!;
+  return useMutation({
+    mutationFn: async () => {
+      const { ticket, startUrl } = await api<{ ticket: string; startUrl: string }>('/square/connect', { method: 'POST', body: '{}' }, token);
+      goToSquare(startUrl, ticket);
+    },
+  });
+}
+export const useChooseSquareLocation = () => useCompassMutation<{ locationId: string }>(() => '/square/connection/location', 'POST', v => v);
+export const useDisconnectSquare = () => useCompassMutation<void>(() => '/square/connection', 'DELETE', () => ({}));
 export const useUpdateCenter = () => useCompassMutation<{ name?: string; address?: string; phone?: string; license?: string; capacity?: number; autoWeeklyBilling?: boolean; cacfpRenewalDate?: string }>(() => '/center', 'PATCH', v => v);
 export const useAddClassroom = () => useCompassMutation<{ name: string; ageRange: string; capacity: number; ratioLimit: number; rates: TuitionRates }>(() => '/classrooms', 'POST', v => v);
 export const useUpdateClassroom = () => useCompassMutation<{ classroomId: string; name?: string; ageRange?: string; capacity?: number; ratioLimit?: number; rates?: TuitionRates }>(v => `/classrooms/${v.classroomId}`, 'PATCH', ({ classroomId: _id, ...rest }) => rest);

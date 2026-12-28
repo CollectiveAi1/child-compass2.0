@@ -10,7 +10,8 @@ import { createThinkificShop, type ShopService } from './thinkific';
 import { createMemoryCenters, createSupabasePersistence, type CenterData } from './persistence';
 import { createSupabaseIdentity, type Identity } from './identity';
 import { canSee, createFileStorage, fileMeta, fileStorageInfo, registerFileRoutes, storageErrors, type FileStorage } from './files';
-import { createPaymentsFromEnv, describeCard, PaymentError, type PaymentService } from './square';
+import { createPaymentsFromEnv, describeCard, PaymentError, TOKEN_REJECTED, type PaymentService } from './square';
+import { centerPayments, connectedPaymentsInfo, createSquareConnectFromEnv, markNeedsReconnect, registerSquareConnectPublicRoutes, registerSquareConnectRoutes, type SquareConnectService } from './squareConnect';
 import { createAlertsFromEnv, type AdminAlerts } from './alerts';
 import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
 import { activityMeta, receivePhoto, registerMomentRoutes } from './moments';
@@ -175,7 +176,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown, res: express.Response
   return parsed.data;
 }
 
-function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined, payments?: PaymentService, plansAvailable = false) {
+function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined, payments?: PaymentService, plansAvailable = false, connect?: SquareConnectService) {
   const data = store();
   const childIds = user.role === 'parent' ? user.childIds : [];
   const classrooms = user.role === 'teacher' ? data.classrooms.filter(room => user.classroomIds.includes(room.id)) : user.role === 'parent' ? data.classrooms.filter(room => data.children.some(child => childIds.includes(child.id) && child.classroomId === room.id)) : data.classrooms;
@@ -208,7 +209,9 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
   const timeEntries = isAdmin ? data.timeEntries : user.role === 'teacher' ? data.timeEntries.filter(entry => entry.userId === user.id) : [];
   const lock = subscriptionLock(data.center.subscription);
   // Square account details are the director's; everyone else sees the center profile only.
-  const { subscription: _subscription, cacfp: _cacfp, ...centerProfile } = data.center;
+  const { subscription: _subscription, cacfp: _cacfp, squareConnection: _squareConnection, ...centerProfile } = data.center;
+  // A center that linked its own Square account takes cards only into that account, never the server's.
+  const paymentsInfo = connect && data.center.squareConnection ? connectedPaymentsInfo(connect, data.center) : payments?.info;
   const staffCenter = user.role === 'teacher' ? { ...centerProfile, cacfp: publicCacfpSettings(cacfpSettingsOf(data.center)) } : centerProfile;
   return {
     center: isAdmin ? data.center : staffCenter, classrooms, children, activities: [...activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -216,7 +219,8 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
     guardians: isAdmin ? data.users.filter(item => item.role === 'parent') : [],
     enrollments, events: data.events, meals, cacfpClaims, ...cacfp, documents, attendanceLog,
     ...(user.role === 'parent' ? {} : { fileStorage: fileStorageInfo(files) }),
-    ...(payments && user.role !== 'teacher' ? { payments: payments.info } : {}),
+    ...(paymentsInfo && user.role !== 'teacher' ? { payments: paymentsInfo } : {}),
+    ...(isAdmin && connect ? { squareConnect: connect.info } : {}),
     ...(lock ? { lock } : {}),
     ...(isAdmin && plansAvailable ? { plansAvailable: true } : {}),
     access: currentAccess(), support: supportContact(),
@@ -286,6 +290,8 @@ export interface AppOptions {
   files?: FileStorage;
   /** Square card payments. Defaults to the SQUARE_* environment variables; without them, families can't pay online. */
   payments?: PaymentService;
+  /** Each center linking its own Square account. Defaults to SQUARE_APPLICATION_SECRET and COMPASS_SQUARE_TOKEN_KEY; without them, it's off. */
+  squareConnect?: SquareConnectService;
   /** Center subscriptions through Square. Defaults to the SQUARE_WEBHOOK_* and SQUARE_PLAN_* variables; without them, centers have no plan. */
   subscriptions?: SubscriptionService;
   /** Alert emails to the people who run Child Care Compass. Defaults to COMPASS_ALERT_EMAILS and the COMPASS_SMTP_* variables; without them, no alerts. */
@@ -311,6 +317,9 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     if (subscriptions && process.env.SQUARE_FAMILY_PAYMENTS?.trim().toLowerCase() !== 'on') return undefined;
     try { return createPaymentsFromEnv(); } catch (error) { console.error(error); return undefined; }
   })();
+  const connect = 'squareConnect' in options ? options.squareConnect : (() => {
+    try { return createSquareConnectFromEnv(); } catch (error) { console.error(error); return undefined; }
+  })();
   // Invoices with a card charge in flight, so a double tap can't charge twice.
   const charging = new Set<string>();
   const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
@@ -333,6 +342,8 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   app.use(cors({ origin: true, credentials: true }));
   // Square's webhook is signed over the raw body, so it comes before the JSON parser.
   registerSquareRoutes(app, accounts, subscriptions, send);
+  // Connect Square's form post and Square's redirect back carry no session header.
+  registerSquareConnectPublicRoutes(app, accounts, connect);
   app.use(express.json({ limit: '6mb' }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass', storage: data.kind }));
   registerAccountRoutes(app, accounts);
@@ -341,6 +352,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   // A center whose subscription has lapsed is read-only for its director and closed to everyone else.
   app.use('/api', lockedCenterGuard(req => { const token = bearerToken(req); return token ? roleFromToken(token) : undefined; }));
   registerSubscriptionRoutes(app, accounts, subscriptions, (event, payload) => broadcast(event, payload));
+  registerSquareConnectRoutes(app, accounts, connect, (event, payload) => broadcast(event, payload));
 
   app.get('/api/auth/me', authenticate, (req: AuthRequest, res) => res.json({ user: withoutPrivate(req.user!) }));
   app.get('/api/dashboard', authenticate, (req: AuthRequest, res) => {
@@ -350,7 +362,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       const { created } = runWeeklyBilling(req.user!.centerId);
       if (created.length) broadcast('invoice:updated', { generated: created.length });
     }
-    return res.json(scopedDashboard(req.user!, files, payments, Boolean(subscriptions)));
+    return res.json(scopedDashboard(req.user!, files, payments, Boolean(subscriptions), connect));
   });
 
   // Professional's advanced reports, built here so other plans never receive them.
@@ -452,7 +464,6 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   app.post('/api/invoices/:invoiceId/pay', authenticate, allow('admin', 'parent'), asyncRoute(async (req: AuthRequest, res) => {
     const invoice = store().invoices.find(item => item.id === req.params.invoiceId && item.centerId === req.user!.centerId && (req.user!.role === 'admin' || item.guardianId === req.user!.id));
     if (!invoice) return res.status(404).json({ error: 'not_found', message: 'Invoice not found.' });
-    if (!payments) return res.status(503).json({ error: 'payments_unavailable', message: 'Online card payments aren’t set up for this center yet. Please pay the center office directly.' });
     const body = parseBody(paySchema, req.body, res);
     if (!body) return;
     if (invoice.status === 'paid') return res.status(409).json({ error: 'already_paid', message: 'This invoice is already paid.' });
@@ -460,9 +471,15 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     if (charging.has(key)) return res.status(409).json({ error: 'payment_in_progress', message: 'A payment for this invoice is already going through.' });
     charging.add(key);
     try {
-      const result = await payments.charge({
+      // A center that linked its own Square account is charged only into it; otherwise the server's account, if it takes family payments.
+      const linked = Boolean(connect && store().center.squareConnection);
+      const own = linked ? await centerPayments(connect!, data.squareTokens) : undefined;
+      const service = linked ? own?.payments : payments;
+      if (!service) return res.status(503).json({ error: 'payments_unavailable', message: 'Online card payments aren’t set up for this center yet. Please pay the center office directly.' });
+      const result = await service.charge({
         sourceId: body.sourceId, idempotencyKey: body.idempotencyKey, verificationToken: body.verificationToken,
         amountCents: invoice.amount, referenceId: invoice.id, note: `${store().center.name}: ${invoice.description}`,
+        ...(own ? { appFeeCents: own.appFeeCents(invoice.amount) } : {}),
       });
       invoice.status = 'paid';
       invoice.paidAt = new Date().toISOString();
@@ -472,6 +489,12 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       broadcast('invoice:updated', invoice);
       return res.json(invoice);
     } catch (error) {
+      if (error instanceof PaymentError && connect && store().center.squareConnection && TOKEN_REJECTED.has(error.code)) {
+        // The center's Square account no longer accepts this app (revoked in Square, or the link lapsed).
+        markNeedsReconnect();
+        broadcast('data:updated', { squareConnection: true });
+        return res.status(503).json({ error: 'payments_unavailable', message: 'Card payments for this center are paused. Nothing was charged; please pay the center office directly.' });
+      }
       if (error instanceof PaymentError) return res.status(error.status).json({ error: 'payment_failed', code: error.code, message: error.message });
       throw error;
     } finally {

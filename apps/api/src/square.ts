@@ -12,7 +12,7 @@ import type { PaymentsInfo } from '@compass/shared';
 //   SQUARE_ENVIRONMENT     "sandbox" (default, test cards only) or "production" (real money).
 //   SQUARE_CURRENCY        optional, defaults to USD. Must match the location's currency.
 
-const SQUARE_VERSION = '2025-01-23';
+export const SQUARE_VERSION = '2025-01-23';
 const REQUEST_TIMEOUT_MS = 8_000;
 
 type FetchLike = typeof fetch;
@@ -37,6 +37,8 @@ export interface ChargeRequest {
   note: string;
   /** From the SDK's buyer verification (3-D Secure), when the card asked for it. */
   verificationToken?: string;
+  /** Platform fee Square moves from the center's payment to the app developer's account (needs the PAYMENTS_WRITE_ADDITIONAL_RECIPIENTS scope). */
+  appFeeCents?: number;
 }
 
 export interface ChargeResult {
@@ -57,6 +59,9 @@ export class PaymentError extends Error {
   constructor(message: string, readonly code: string, readonly status: number) { super(message); }
 }
 
+/** Square's codes for an access token it no longer accepts (revoked by the seller, or expired). */
+export const TOKEN_REJECTED = new Set(['UNAUTHORIZED', 'ACCESS_TOKEN_EXPIRED', 'ACCESS_TOKEN_REVOKED', 'INSUFFICIENT_SCOPES', 'http_401']);
+
 export function readSquareConfig(env: NodeJS.ProcessEnv = process.env): SquareConfig | null {
   const accessToken = env.SQUARE_ACCESS_TOKEN?.trim();
   const applicationId = env.SQUARE_APPLICATION_ID?.trim();
@@ -76,7 +81,7 @@ export function readSquareConfig(env: NodeJS.ProcessEnv = process.env): SquareCo
   return { accessToken, applicationId, locationId, environment, currency };
 }
 
-const apiBase = (environment: SquareEnvironment) => environment === 'production' ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com';
+export const apiBase = (environment: SquareEnvironment) => environment === 'production' ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com';
 
 interface SquareErrorBody { errors?: { code?: string; detail?: string; category?: string }[] }
 interface SquarePaymentBody extends SquareErrorBody {
@@ -115,6 +120,7 @@ export function createSquarePayments(config: SquareConfig, fetchImpl: FetchLike 
         note: request.note.slice(0, 500),
         autocomplete: true,
         ...(request.verificationToken ? { verification_token: request.verificationToken } : {}),
+        ...(request.appFeeCents && request.appFeeCents > 0 ? { app_fee_money: { amount: request.appFeeCents, currency: config.currency } } : {}),
       };
       let response: Response;
       try {
