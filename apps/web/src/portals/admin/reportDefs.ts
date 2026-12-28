@@ -1,6 +1,7 @@
-import type { DashboardData } from '@compass/shared';
-import { childAge, formatMinutes, formatMoney, primaryGuardian, timeEntryMinutes, weekMondayOf } from '@compass/shared';
+import type { CacfpService, DashboardData } from '@compass/shared';
+import { checkServings, childAge, formatMinutes, formatMoney, primaryGuardian, serviceInfo, timeEntryMinutes, weekMondayOf } from '@compass/shared';
 import type { ReportTable } from '../../lib/reports';
+import { contextOf } from './cacfp/model';
 import { attendanceWeek, fmtDate, fmtTime, roomName } from './common';
 
 // Every admin report is a plain table built from dashboard data, so a single
@@ -111,14 +112,41 @@ export function timesheetReport(data: DashboardData): ReportTable {
   };
 }
 
-export function cacfpReport(data: DashboardData): ReportTable {
+/** The center-wide totals entered before the per-child roster. */
+export function legacyMealReport(data: DashboardData): ReportTable {
   const rows = [...data.meals]
     .sort((a, b) => a.date.localeCompare(b.date) || a.meal.localeCompare(b.meal))
     .map(record => [fmtDate(record.date), record.meal[0]!.toUpperCase() + record.meal.slice(1), record.childCount, record.adultCount, record.childCount + record.adultCount, record.recordedBy]);
   const totalMeals = data.meals.reduce((sum, record) => sum + record.childCount + record.adultCount, 0);
   return {
-    title: 'CACFP Meal Count Report', subtitle: 'Child and Adult Care Food Program daily meal counts',
+    title: 'CACFP Meal Count Report (older totals)', subtitle: 'Center-wide meal counts entered before the per-child roster',
     columns: ['Date', 'Meal', 'Children', 'Adults', 'Total', 'Recorded by'],
     rows, footer: `${totalMeals} total meals recorded in this period.`,
+  };
+}
+
+/** Daily meal counts by service: children recorded at the meal (claimable and excluded) and adult meals, then any older totals. */
+export function cacfpReport(data: DashboardData): ReportTable {
+  const checks = checkServings(contextOf(data));
+  const groups = new Map<string, { date: string; service: CacfpService; claimable: number; excluded: number; by: Set<string> }>();
+  for (const check of checks) {
+    const key = `${check.serving.date}|${check.serving.service}`;
+    const group = groups.get(key) ?? { date: check.serving.date, service: check.serving.service, claimable: 0, excluded: 0, by: new Set<string>() };
+    if (check.claimable) group.claimable += 1; else group.excluded += 1;
+    group.by.add(check.serving.recordedBy);
+    groups.set(key, group);
+  }
+  const adultsFor = (date: string, service: CacfpService) => (data.cacfpServiceLogs ?? []).filter(log => log.date === date && log.service === service && log.status === 'served').reduce((sum, log) => sum + log.adultCount, 0);
+  const rows: (string | number)[][] = [...groups.values()].sort((a, b) => a.date.localeCompare(b.date)).map(group => [fmtDate(group.date), serviceInfo(group.service).label, group.claimable, group.excluded, adultsFor(group.date, group.service), [...group.by].join(', ')]);
+  const legacyDays = new Set(checks.map(check => check.serving.date));
+  for (const record of [...data.meals].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (legacyDays.has(record.date)) continue;
+    rows.push([fmtDate(record.date), `${record.meal[0]!.toUpperCase()}${record.meal.slice(1)} (older total)`, record.childCount, 0, record.adultCount, record.recordedBy]);
+  }
+  rows.sort((a, b) => new Date(String(a[0])).getTime() - new Date(String(b[0])).getTime());
+  return {
+    title: 'CACFP Meal Count Report', subtitle: 'Children recorded at each meal service, with meals the claim excludes and adult meals counted apart',
+    columns: ['Date', 'Meal service', 'Claimable children', 'Excluded', 'Adults', 'Recorded by'],
+    rows, footer: `${checks.filter(check => check.claimable).length} claimable child meals and ${checks.filter(check => !check.claimable).length} excluded in the roster. Adult meals are never claimed.`,
   };
 }

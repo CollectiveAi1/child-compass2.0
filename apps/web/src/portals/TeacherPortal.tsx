@@ -13,11 +13,15 @@ import { useSession } from '../lib/session';
 import { lockedMessage } from '../lib/api';
 import { MomentPhoto, PhotoPicker } from '../components/MomentPhoto';
 import { sendMomentPhoto } from '../lib/photos';
+import { setSiteTimeZone, todayIso } from './admin/common';
+import { MealRoster } from './admin/cacfp/MealRoster';
+import { MenusSection } from './admin/cacfp/Menus';
 
 const nav = [
   { id: 'today', label: 'Today', icon: <LayoutDashboard size={19}/> },
   { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck size={19}/> },
   { id: 'curriculum', label: 'Curriculum', icon: <BookOpen size={19}/> },
+  { id: 'meals', label: 'Meal Counts', icon: <Utensils size={19}/> },
   { id: 'messages', label: 'Family Messages', icon: <MessageCircle size={19}/> },
   { id: 'files', label: 'Files', icon: <FolderOpen size={19}/> },
   { id: 'shop', label: 'Shop', icon: <ShoppingBag size={19}/> },
@@ -47,7 +51,7 @@ function TimeClockChip({ data }: { data: DashboardData }) {
   const clockIn = useClockIn();
   const clockOut = useClockOut();
   const open = data.timeEntries.find(entry => !entry.clockOut);
-  const todayDate = new Date().toISOString().slice(0, 10);
+  const todayDate = todayIso();
   const week = weekMondayOf();
   const todayMinutes = data.timeEntries.filter(entry => entry.date === todayDate).reduce((sum, entry) => sum + timeEntryMinutes(entry), 0);
   const weekMinutes = data.timeEntries.filter(entry => entry.date >= week).reduce((sum, entry) => sum + timeEntryMinutes(entry), 0);
@@ -109,6 +113,7 @@ export function TeacherPortal() {
   useMarkThreadRead(active === 'messages' ? thread : undefined, user.id);
   const shopOpen = useShopOpen();
   if (!data) return isError ? <ErrorScreen message={lockedMessage(error)} onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
+  setSiteTimeZone(data.center.timeZone);
   const move = async (child: Child) => { if (child.attendanceStatus === 'present') return setHandover(child); await attendance.mutateAsync({ childId: child.id, status: nextAttendanceStatus(child.attendanceStatus) }); chime(); };
   const room = data.classrooms[0]; const plan = (room ? currentLessonPlan(data.curriculum, room.id) : undefined) ?? data.curriculum[0]; const ratio = Math.ceil(data.stats.present / Math.max(data.stats.staffOnSite, 1));
   const unreadFor = (childId: string) => data.messages.filter(item => item.childId === childId && item.senderId !== user.id && !item.readBy.includes(user.id)).length;
@@ -131,6 +136,8 @@ export function TeacherPortal() {
       {active === 'curriculum' ? <section className="curriculum-page"><div className="curriculum-hero"><div><p className="eyebrow">Today’s curriculum</p><h1>{plan?.theme}</h1><p>{plan?.goal}</p></div><span className="hero-flower">✿</span></div><div className="curriculum-grid"><article className="panel"><p className="eyebrow">Materials basket</p><h2>Gather these</h2><ul className="material-list">{plan?.materials.map(item => <li key={item}><Check/>{item}</li>)}</ul></article><article className="panel"><p className="eyebrow">Day rhythm</p><h2>Learning plan</h2><div className="schedule-full">{plan?.schedule.map(item => <div key={item.time}><time>{item.time}</time><i/><span><b>{item.title}</b><p>{item.detail}</p></span></div>)}</div></article><FileList data={data} category="curriculum" title="Documents" eyebrow="Teacher resources"/></div></section> : null}
 
       {active === 'messages' ? <section className="messages-page panel"><aside><p className="eyebrow">Family inbox</p><h2>Conversations</h2>{conversations.map(child => { const last = data.messages.filter(item => item.childId === child.id).at(-1); const unread = unreadFor(child.id); return <button key={child.id} className={child.id === activeChild?.id ? 'active' : ''} onClick={() => setConversationId(child.id)}><Avatar label={`${child.firstName} ${child.lastName}`} tone={child.avatar}/><span><b>{child.firstName}’s family</b><small>{last ? last.body : 'Start the conversation'}</small></span>{unread ? <i>{unread}</i> : null}</button>; })}</aside>{activeChild ? <main><header><Avatar label={`${activeChild.firstName} ${activeChild.lastName}`} tone={activeChild.avatar}/><div><b>{activeChild.firstName}’s family</b><small>Parents & guardians of {activeChild.firstName}</small></div></header><div className="chat-thread">{thread.map(item => <div key={item.id} className={item.senderId === user.id ? 'mine' : ''}><span>{item.body}</span><time>{new Date(item.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>)}</div><form onSubmit={async event => { event.preventDefault(); if (!message.trim()) return; await send.mutateAsync({ childId: activeChild.id, body: message }); setMessage(''); }}><input value={message} onChange={event => setMessage(event.target.value)} placeholder="Write a warm update…"/><Button className="button-primary" disabled={!message.trim() || send.isPending}><Send/></Button></form></main> : null}</section> : null}
+
+      {active === 'meals' ? <section className="teacher-meals"><div className="section-heading"><div><p className="eyebrow">Food program</p><h2>Meal counts</h2><p>Mark each child as they eat, at the meal. Then note what was actually served.</p></div></div><MealRoster data={data}/><h2 className="subsection-title">This week’s menus</h2><MenusSection data={data}/></section> : null}
 
       {active === 'files' ? <FileCabinet data={data} title="Files" subtitle="Download what the center shares with you, and share your own files with families, your team or the director." className="teacher-files"/> : null}
 
