@@ -1,7 +1,13 @@
 import type { ReactNode } from 'react';
 import type { DashboardData } from '@compass/shared';
+import { DEFAULT_TIME_ZONE, siteToday } from '@compass/shared';
 
-export const todayIso = () => new Date().toISOString().slice(0, 10);
+// "Today" is the site's date in its own time zone, never the viewer's or UTC.
+// The portals set the zone from the center profile as soon as it loads.
+let siteZone = DEFAULT_TIME_ZONE;
+export const setSiteTimeZone = (timeZone?: string) => { siteZone = timeZone || DEFAULT_TIME_ZONE; };
+export const siteTimeZone = () => siteZone;
+export const todayIso = () => siteToday(siteZone);
 
 export const fmtDate = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' });
 export const fmtShortDate = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });

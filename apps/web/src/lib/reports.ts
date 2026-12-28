@@ -44,16 +44,18 @@ export function reportHtml(table: ReportTable, centerName: string): string {
 }
 
 // Prints via a same-origin iframe so popup blockers never eat the report.
-export function printReport(table: ReportTable, centerName: string) {
+export function printReport(table: ReportTable | ReportTable[], centerName: string) {
+  const tables = Array.isArray(table) ? table : [table];
+  const first = tables[0]!;
   const frame = document.createElement('iframe');
   frame.style.position = 'fixed';
   frame.style.right = '100%';
   frame.style.bottom = '100%';
-  frame.setAttribute('title', `${table.title} print preview`);
+  frame.setAttribute('title', `${first.title} print preview`);
   document.body.appendChild(frame);
   const doc = frame.contentDocument!;
   doc.open();
-  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(table.title)}</title><style>
+  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(first.title)}</title><style>
     body{font:13px/1.5 'Segoe UI',system-ui,sans-serif;color:#1c2b3a;margin:32px}
     .print-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #163b73;padding-bottom:14px;margin-bottom:18px}
     .print-head h1{font-size:22px;margin:0 0 4px}
@@ -66,8 +68,9 @@ export function printReport(table: ReportTable, centerName: string) {
     .print-table th,.print-table td{border:1px solid #d5dee8;padding:8px 10px}
     .print-table tr:nth-child(even) td{background:#f8fafc}
     .print-footer{margin-top:16px;color:#5a6b7d;font-size:12px}
+    .print-section+.print-section{margin-top:28px;page-break-before:auto}
     @page{margin:14mm}
-  </style></head><body>${reportHtml(table, centerName)}</body></html>`);
+  </style></head><body>${tables.map(item => `<section class="print-section">${reportHtml(item, centerName)}</section>`).join('')}</body></html>`);
   doc.close();
   // document.write content is available synchronously after close(), and the
   // report embeds no external assets, so print immediately.

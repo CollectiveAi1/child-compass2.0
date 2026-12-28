@@ -1,3 +1,4 @@
+import { CLAIM_STATUS_LABEL, serviceInfo } from './cacfp';
 import type { DashboardData, DrillType, MealType, User } from './index';
 import { formatMoney } from './index';
 
@@ -45,7 +46,8 @@ export const isAdvancedReport = (id: string): id is AdvancedReportId => (ADVANCE
 /** What the advanced reports read: the director's view of the center. */
 export type ReportSource = Pick<DashboardData,
   'center' | 'classrooms' | 'children' | 'invoices' | 'enrollments' | 'meals' | 'cacfpClaims' | 'attendanceLog' | 'staff'
-  | 'inspections' | 'complaints' | 'violations' | 'correctiveActions' | 'drills' | 'complianceChecks'>;
+  | 'inspections' | 'complaints' | 'violations' | 'correctiveActions' | 'drills' | 'complianceChecks'>
+  & Partial<Pick<DashboardData, 'cacfpServings' | 'cacfpServiceLogs'>>;
 
 // ---- Shared helpers (also used by the Licensing tab's on-screen status) ----
 
@@ -223,21 +225,32 @@ function staffCompliance(data: ReportSource, now: Date): ReportTable {
 const MEALS: MealType[] = ['breakfast', 'lunch', 'snack'];
 
 function cacfpDetailed(data: ReportSource): ReportTable {
-  const months = [...new Set([...data.meals.map(meal => meal.date.slice(0, 7)), ...data.cacfpClaims.map(claim => claim.month.slice(0, 7))])].sort();
+  const servings = data.cacfpServings ?? [];
+  const logs = data.cacfpServiceLogs ?? [];
+  const months = [...new Set([...data.meals.map(meal => meal.date.slice(0, 7)), ...servings.map(item => item.date.slice(0, 7)), ...data.cacfpClaims.map(claim => claim.month.slice(0, 7))])].sort();
   const rows = months.map(month => {
+    const roster = servings.filter(item => item.date.startsWith(month));
+    const claim = data.cacfpClaims.find(item => item.month.startsWith(month));
+    const claimText = claim ? `${CLAIM_STATUS_LABEL[claim.status] ?? claim.status} · ${formatMoney(claim.amount)}` : 'No claim';
+    if (roster.length) {
+      // Meals recorded child by child (what the claim is built from).
+      const days = new Set(roster.map(item => item.date)).size;
+      const counts = (['breakfast', 'lunch', 'snack'] as const).map(type => roster.filter(item => serviceInfo(item.service).rateType === type).length);
+      const adults = logs.filter(log => log.date.startsWith(month) && log.status === 'served').reduce((sum, log) => sum + log.adultCount, 0);
+      return [monthLabel(month), days, ...counts, adults, roster.length + adults, days ? (roster.length / days).toFixed(1) : '—', claimText];
+    }
     const meals = data.meals.filter(meal => meal.date.startsWith(month));
     const days = new Set(meals.map(meal => meal.date)).size;
     const counts = MEALS.map(type => meals.filter(meal => meal.meal === type).reduce((sum, meal) => sum + meal.childCount, 0));
     const adults = meals.reduce((sum, meal) => sum + meal.adultCount, 0);
     const childMeals = counts.reduce((sum, count) => sum + count, 0);
-    const claim = data.cacfpClaims.find(item => item.month.startsWith(month));
-    return [monthLabel(month), days, ...counts, adults, childMeals + adults, days ? (childMeals / days).toFixed(1) : '—', claim ? `${claim.status} · ${formatMoney(claim.amount)}` : 'No claim'];
+    return [monthLabel(month), days, ...counts, adults, childMeals + adults, days ? (childMeals / days).toFixed(1) : '—', claimText];
   });
   return {
     title: 'Detailed CACFP Report', subtitle: 'Child and Adult Care Food Program meals and claims by month',
-    columns: ['Month', 'Days served', 'Breakfasts', 'Lunches', 'Snacks', 'Adult meals', 'Total meals', 'Child meals a day', 'Claim'],
+    columns: ['Month', 'Days served', 'Breakfasts', 'Lunches / suppers', 'Snacks', 'Adult meals', 'Total meals', 'Child meals a day', 'Claim'],
     rows,
-    footer: `${data.meals.reduce((sum, meal) => sum + meal.childCount + meal.adultCount, 0)} meals recorded in all.`,
+    footer: 'Months with a per-child meal roster count each child served (including meals the claim excludes); earlier months show the center-wide totals entered then.',
   };
 }
 

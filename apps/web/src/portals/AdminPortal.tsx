@@ -23,7 +23,7 @@ import { SettingsTab } from './admin/SettingsTab';
 import { SubscriptionTab } from './admin/SubscriptionTab';
 import { TrainingTab } from './admin/TrainingTab';
 import { includes } from './admin/planAccess';
-import { daysUntil } from './admin/common';
+import { daysUntil, setSiteTimeZone } from './admin/common';
 
 const navigation = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={19}/> },
@@ -65,6 +65,7 @@ export function AdminPortal() {
   const [intent, setIntent] = useState<string | null>(null);
   const shopOpen = useShopOpen();
   if (!data) return isError ? <ErrorScreen onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;
+  setSiteTimeZone(data.center.timeZone);
 
   const handleAction = (action: QuickAction) => {
     const target = ACTION_TARGETS[action];

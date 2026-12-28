@@ -1,3 +1,4 @@
+import type { CacfpAuditEntry, CacfpClaimRecord, CacfpException, CacfpExpense, CacfpMenu, CacfpProfile, CacfpServiceLog, CacfpServing, CacfpSettings, CacfpTask, ClaimStatus } from './cacfp';
 export type Role = 'admin' | 'teacher' | 'parent';
 export type AttendanceStatus = 'expected' | 'present' | 'went_home';
 export type ActivityType = 'moment' | 'meal' | 'nap' | 'learning' | 'note' | 'incident';
@@ -119,6 +120,10 @@ export interface Center {
   subscription?: CenterSubscription;
   /** The center's next CACFP (food program) renewal date, as the director sets it. */
   cacfpRenewalDate?: string;
+  /** The site's IANA time zone. "Today" and every service date follow it (America/New_York when unset). */
+  timeZone?: string;
+  /** CACFP site settings (see cacfp.ts). Teachers and families get only the service schedule. */
+  cacfp?: Partial<CacfpSettings>;
 }
 
 // ---- Center subscriptions (Square) ----
@@ -517,11 +522,12 @@ export interface MealRecord {
   recordedBy: string;
 }
 
-export interface CacfpClaim {
+export interface CacfpClaim extends CacfpClaimRecord {
   id: string;
   centerId: string;
   month: string;
-  status: 'draft' | 'submitted' | 'approved' | 'paid';
+  status: ClaimStatus;
+  /** The latest official figure: the amount paid, approved, submitted or certified, in that order. Cents. */
   amount: number;
   daysSubmitted: number;
   daysInMonth: number;
@@ -784,8 +790,19 @@ export interface DashboardData {
   guardians?: User[];
   enrollments: EnrollmentApplication[];
   events: CenterEvent[];
+  /** Older center-wide meal totals, kept as they were entered before the per-child roster. */
   meals: MealRecord[];
   cacfpClaims: CacfpClaim[];
+  /** Per-child meal roster (directors and the classroom's teachers). Absent from servers before the CACFP module. */
+  cacfpServings?: CacfpServing[];
+  cacfpServiceLogs?: CacfpServiceLog[];
+  cacfpMenus?: CacfpMenu[];
+  /** Directors only from here on. */
+  cacfpProfiles?: CacfpProfile[];
+  cacfpExceptions?: CacfpException[];
+  cacfpExpenses?: CacfpExpense[];
+  cacfpTasks?: CacfpTask[];
+  cacfpAudit?: CacfpAuditEntry[];
   documents: CenterDocument[];
   fileStorage?: FileStorageInfo;
   /** Present for directors and families once Square card payments are set up. */
@@ -890,3 +907,4 @@ export function weekMondayOf(date = new Date()): string {
 
 
 export * from './reports';
+export * from './cacfp';

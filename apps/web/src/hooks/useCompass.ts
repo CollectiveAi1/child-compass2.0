@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
+import type { CacfpExpense, CacfpFlagCode, CacfpMenu, CacfpProfile, CacfpService, CacfpSettings, CacfpTask } from '@compass/shared';
 import type { ActivityPhotoLink, ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, EmploymentType, WorkSchedule, StaffPrivateRecord, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, ShopCatalog, TrainingView } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
 import { uploadCenterFile, type FileDetails } from '../lib/files';
@@ -160,8 +161,43 @@ export const useAddComplianceCheck = () => useCompassMutation<{ category: 'monit
 export const useAddStandardChecklist = () => useCompassMutation<{ category: 'monitoring' | 'health_safety' }>(() => '/compliance-checks/standard', 'POST', v => v);
 export const useDeleteComplianceCheck = () => useCompassMutation<{ checkId: string }>(v => `/compliance-checks/${v.checkId}`, 'DELETE', () => ({}));
 export const useAddCacfpClaim = () => useCompassMutation<{ month: string }>(() => '/cacfp-claims', 'POST', v => v);
-export const useUpdateCacfpClaim = () => useCompassMutation<{ claimId: string; status?: 'draft' | 'submitted' | 'approved' | 'paid'; amount?: number; daysSubmitted?: number }>(v => `/cacfp-claims/${v.claimId}`, 'PATCH', ({ claimId: _claimId, ...rest }) => rest);
+export const useUpdateCacfpClaim = () => useCompassMutation<{ claimId: string; notes?: string; adjustments?: string }>(v => `/cacfp-claims/${v.claimId}`, 'PATCH', ({ claimId: _claimId, ...rest }) => rest);
 export const useDeleteCacfpClaim = () => useCompassMutation<{ claimId: string }>(v => `/cacfp-claims/${v.claimId}`, 'DELETE', () => ({}));
+export const useCertifyClaim = () => useCompassMutation<{ claimId: string; acknowledgeWarnings?: boolean; reason?: string }>(v => `/cacfp-claims/${v.claimId}/certify`, 'POST', ({ claimId: _id, ...rest }) => rest);
+export type ClaimStatusInput =
+  | { status: 'needs_correction'; reason: string }
+  | { status: 'submitted'; amount?: number; date: string; reference: string; notes?: string }
+  | { status: 'approved'; amount: number; date: string; reference: string; notes?: string; adjustments?: string }
+  | { status: 'denied'; date: string; reference: string; notes?: string }
+  | { status: 'paid'; amount: number; date: string; reference: string; notes?: string };
+export const useClaimStatus = () => useCompassMutation<{ claimId: string } & ClaimStatusInput>(v => `/cacfp-claims/${v.claimId}/status`, 'POST', ({ claimId: _id, ...rest }) => rest);
+export const useReviseClaim = () => useCompassMutation<{ claimId: string; reason: string }>(v => `/cacfp-claims/${v.claimId}/revise`, 'POST', ({ claimId: _id, ...rest }) => rest);
+export const useCacfpSettings = () => useCompassMutation<Partial<CacfpSettings> & { timeZone?: string; agreementStart?: string; agreementEnd?: string; effectiveFrom?: string }>(() => '/cacfp/settings', 'PUT', v => v);
+export interface ServingsResult { created: unknown[]; removed: string[]; duplicates: { childId: string; message: string }[] }
+export function useMarkServed() {
+  const token = useSession(state => state.token)!;
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (value: { date: string; service: CacfpService; classroomId: string; childIds: string[]; served: boolean; reason?: string }) => api<ServingsResult>('/cacfp/servings', { method: 'POST', body: JSON.stringify(value) }, token),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['dashboard'] }),
+  });
+}
+export const useServiceLog = () => useCompassMutation<{ date: string; service: CacfpService; classroomId: string; adultCount: number; status: 'served' | 'canceled'; cancelReason?: string; reason?: string }>(() => '/cacfp/service-logs', 'PUT', v => v);
+export const useApproveException = () => useCompassMutation<{ servingId: string; flag: CacfpFlagCode; explanation: string }>(() => '/cacfp/exceptions', 'POST', v => v);
+export const useWithdrawException = () => useCompassMutation<{ id: string; reason: string }>(v => `/cacfp/exceptions/${v.id}`, 'DELETE', v => ({ reason: v.reason }));
+export type CacfpProfileInput = Omit<CacfpProfile, 'id' | 'centerId' | 'childId' | 'updatedBy' | 'updatedAt'> & { reason?: string };
+export const useSaveCacfpProfile = () => useCompassMutation<{ childId: string } & CacfpProfileInput>(v => `/cacfp/profiles/${v.childId}`, 'PUT', ({ childId: _id, ...rest }) => rest);
+export const useSaveMenu = () => useCompassMutation<Omit<CacfpMenu, 'id' | 'centerId' | 'updatedBy' | 'updatedAt'>>(() => '/cacfp/menus', 'PUT', v => v);
+export const useDeleteMenu = () => useCompassMutation<{ id: string }>(v => `/cacfp/menus/${v.id}`, 'DELETE', () => ({}));
+export type CacfpExpenseInput = Omit<CacfpExpense, 'id' | 'centerId' | 'recordedBy' | 'updatedAt'>;
+export const useAddCacfpExpense = () => useCompassMutation<CacfpExpenseInput>(() => '/cacfp/expenses', 'POST', v => v);
+export const useUpdateCacfpExpense = () => useCompassMutation<{ id: string; reason?: string } & Partial<CacfpExpenseInput>>(v => `/cacfp/expenses/${v.id}`, 'PATCH', ({ id: _id, ...rest }) => rest);
+export const useDeleteCacfpExpense = () => useCompassMutation<{ id: string; reason: string }>(v => `/cacfp/expenses/${v.id}`, 'DELETE', v => ({ reason: v.reason }));
+export type CacfpTaskInput = Omit<CacfpTask, 'id' | 'centerId'>;
+export const useAddCacfpTask = () => useCompassMutation<CacfpTaskInput>(() => '/cacfp/tasks', 'POST', v => v);
+export const useAddStarterTasks = () => useCompassMutation<Record<string, never>>(() => '/cacfp/tasks/starter', 'POST', () => ({}));
+export const useUpdateCacfpTask = () => useCompassMutation<{ id: string } & Partial<CacfpTaskInput>>(v => `/cacfp/tasks/${v.id}`, 'PATCH', ({ id: _id, ...rest }) => rest);
+export const useDeleteCacfpTask = () => useCompassMutation<{ id: string }>(v => `/cacfp/tasks/${v.id}`, 'DELETE', () => ({}));
 export const useUpdateComplianceCheck = () => useCompassMutation<{ checkId: string; status: ComplianceCheckStatus }>(v => `/compliance-checks/${v.checkId}`, 'PATCH', v => ({ status: v.status }));
 
 // Marks the visible thread's incoming messages as read so unread badges clear.

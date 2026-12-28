@@ -129,6 +129,19 @@ Serverless notes:
 - **Real-time sync**: Vercel functions can’t hold WebSocket connections, so the client automatically falls back from Socket.IO to 15-second polling. The self-hosted server (`npm start`) keeps full WebSocket sync.
 - **Storage**: see [Database](#database). Without the Supabase variables the API runs on in-memory demo data that resets whenever the instance recycles.
 
+## CACFP (food program)
+
+The CACFP tab prepares Child and Adult Care Food Program records and claim estimates for ordinary child care centers. It doesn't certify compliance or file official claims: those still go to the state agency or sponsor (in Ohio, through CRRS).
+
+- **Site date:** every center has a time zone (`center.timeZone`, America/New_York when unset). "Today" and every meal service date follow the site's zone on the server and in the app, so 9 p.m. in Columbus is never tomorrow.
+- **Meal roster:** teachers mark each child actually served, per classroom and approved meal service, at service time. Checking a child in never creates a meal. Adult meals are counted apart and never claimed. A canceled service needs a reason, and changes to an earlier day (or to a month whose claim is certified) need one too.
+- **Rules:** `packages/shared/src/cacfp.ts` keeps excluded meals on record but out of the claim: not marked present, duplicate, unapproved service, closed day, outside the agreement, no current CACFP enrollment form, canceled service, and over the daily limit (2 meals + 1 snack or 1 meal + 2 snacks). Directors can approve a documented exception for a missing attendance mark or a closed day.
+- **Eligibility:** each child's enrollment form, free/reduced/paid category, determination and renewal date, Title XX, and a linked file. Directors only; teachers never receive these records. Without a current determination a child claims as paid.
+- **Claims:** versioned USDA center rates (July 2025–June 2026 and July 2026–June 2027) by region, with the actual-category, claiming-percentage and blended-rate methods and the for-profit 25% test. A claim stays an internal draft until its month ends and a claim preparer certifies it; the certified calculation is saved and never changed. Submitted, approved, denied and paid each need a date and reference. A correction after submission starts a new revision and keeps the earlier one and its outcome.
+- **Also:** menus (planned vs. actually served, meal pattern check), a food program ledger kept apart from tuition, renewals and training with an Ohio starter list, reports, a printable audit packet, and an append-only change history (`cacfpAudit`).
+
+All CACFP records are collections in the existing record store, so no database migration is needed. The older center-wide meal totals stay on record, read-only.
+
 ## Database
 
 Center data persists in Supabase (PostgreSQL) when `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `COMPASS_DB_KEY` are set; leave all three unset for in-memory demo data. `GET /api/health` reports which one is active (`"storage": "supabase"` or `"memory"`).

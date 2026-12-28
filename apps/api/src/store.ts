@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ActivityRecord, AttendanceEntry, CacfpClaim, Center, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import type { ActivityRecord, AttendanceEntry, CacfpAuditEntry, CacfpClaim, CacfpException, CacfpExpense, CacfpMenu, CacfpProfile, CacfpServiceLog, CacfpServing, CacfpTask, Center, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import { DEFAULT_TIME_ZONE, ohioStarterTasks, siteToday } from '@compass/shared';
 
 // The working copy of center data that every route reads and mutates. Without a
 // database it is plain in-memory demo data; with Supabase configured (see
@@ -18,6 +19,14 @@ export interface DemoStore {
   events: CenterEvent[];
   meals: MealRecord[];
   cacfpClaims: CacfpClaim[];
+  cacfpServings: CacfpServing[];
+  cacfpServiceLogs: CacfpServiceLog[];
+  cacfpExceptions: CacfpException[];
+  cacfpProfiles: CacfpProfile[];
+  cacfpMenus: CacfpMenu[];
+  cacfpExpenses: CacfpExpense[];
+  cacfpTasks: CacfpTask[];
+  cacfpAudit: CacfpAuditEntry[];
   documents: CenterDocumentFile[];
   attendanceLog: AttendanceEntry[];
   inspections: Inspection[];
@@ -31,7 +40,8 @@ export interface DemoStore {
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const ahead = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-export const today = () => new Date().toISOString().slice(0, 10);
+/** Today's date at the site of the center in scope (its time zone, not the server's UTC clock). */
+export const today = () => siteToday(scope.getStore()?.data.center.timeZone ?? DEFAULT_TIME_ZONE);
 
 // The most recent `count` weekdays before today, oldest first.
 function pastWeekdays(count: number): string[] {
@@ -92,7 +102,8 @@ function medicalFor(index: number, allergies: string[]): NonNullable<Child['medi
 export function createSeedStore(): DemoStore {
   const center: Center = {
     id: 'center-1', name: 'Bright Path Learning Center', address: '1840 Meadow Lane, Columbus, OH',
-    phone: '(614) 555-0184', license: 'OH-ELC-28491', capacity: 48, autoWeeklyBilling: false,
+    phone: '(614) 555-0184', license: 'OH-ELC-28491', capacity: 48, autoWeeklyBilling: false, timeZone: DEFAULT_TIME_ZONE,
+    cacfp: { siteId: 'OH-CACFP-0412', programIds: 'Ohio IRN 012345', agreementStart: '2025-10-01', sourceNote: 'Demo settings' },
   };
   const users: User[] = [
     { id: 'user-admin', centerId: center.id, name: 'Sarah Johnson', email: 'admin@compass.demo', role: 'admin', avatar: 'SJ', classroomIds: [], childIds: [], title: 'Director', phone: '(614) 555-0100', hiredOn: '2019-08-12', credentials: [{ name: 'Administrator License', issued: '2019-08-01', expires: ahead(320) }, { name: 'CPR & First Aid', issued: ahead(-540), expires: ahead(190) }] },
@@ -243,6 +254,46 @@ export function createSeedStore(): DemoStore {
     { id: 'claim-previous', centerId: center.id, month: monthKey(-1), status: 'approved', amount: 412560, daysSubmitted: 22, daysInMonth: 22 },
     { id: 'claim-older', centerId: center.id, month: monthKey(-2), status: 'paid', amount: 398410, daysSubmitted: 21, daysInMonth: 21 },
   ];
+  // CACFP demo records: a per-child roster for the attendance history above,
+  // with a few servings the rules exclude so the claim review has something to show.
+  const cacfpProfiles: CacfpProfile[] = children.slice(0, 16).map((child, index) => ({
+    id: `cacfp-profile-${child.id}`, centerId: center.id, childId: child.id,
+    enrollmentFormDate: ahead(-(40 + index)), effectiveDate: ahead(-(40 + index)), expiresOn: index === 4 ? ahead(18) : ahead(300 - index),
+    category: index % 3 === 0 ? 'free' : index % 3 === 1 ? 'reduced' : 'paid', determinationDate: ahead(-(40 + index)), certifiedBy: 'Sarah Johnson',
+    titleXX: Boolean(child.subsidy), updatedBy: 'Sarah Johnson', updatedAt: ago(40_000),
+  }));
+  const teacherFor: Record<string, [string, string]> = { 'room-sunbeams': ['user-teacher', 'Jordan Ellis'], 'room-meadow': ['user-teacher-3', 'Amara Wilson'], 'room-nest': ['user-teacher-4', 'Lisa Parker'] };
+  const cacfpServings: CacfpServing[] = [];
+  const cacfpServiceLogs: CacfpServiceLog[] = [];
+  const cacfpMenus: CacfpMenu[] = [];
+  const menuPlan = { breakfast: ['Whole-grain oatmeal, sliced bananas, 1% milk', ['milk', 'fruit', 'grain']], lunch: ['Turkey and cheese wrap, green beans, apple slices, 1% milk', ['milk', 'meat_alternate', 'vegetable', 'fruit', 'grain']], pm_snack: ['Cheese cubes and whole-grain crackers', ['meat_alternate', 'grain']] } as const;
+  [...history, today()].forEach((date, dayIndex) => {
+    const services = date === today() ? (['breakfast', 'lunch'] as const) : (['breakfast', 'lunch', 'pm_snack'] as const);
+    for (const service of services) {
+      const [planned, components] = menuPlan[service];
+      // The last history day's snack has no actual menu yet, so it shows as a warning.
+      const served = date === today() || (dayIndex === history.length - 1 && service === 'pm_snack') ? undefined : planned;
+      cacfpMenus.push({ id: `cacfp-menu-${date}-${service}`, centerId: center.id, date, service, planned, served, components: served ? [...components] : [], updatedBy: 'Sarah Johnson', updatedAt: ago(30_000) });
+      for (const room of ['room-sunbeams', 'room-meadow', 'room-nest']) {
+        const [teacherId, teacherName] = teacherFor[room]!;
+        cacfpServiceLogs.push({ id: `cacfp-log-${date}-${service}-${room}`, centerId: center.id, date, service, classroomId: room, adultCount: room === 'room-meadow' ? 2 : 1, status: 'served', recordedBy: teacherName, updatedAt: `${date}T17:00:00.000Z` });
+        children.filter(child => child.classroomId === room).forEach((child, childIndex) => {
+          const present = attendanceLog.some(entry => entry.childId === child.id && entry.date === date && entry.status === 'present');
+          // One child marked on a day they were absent, so the "not marked present" flag shows.
+          if (!present && !(dayIndex === 1 && childIndex === 0 && service === 'lunch')) return;
+          cacfpServings.push({ id: `cacfp-serving-${date}-${service}-${child.id}`, centerId: center.id, date, service, childId: child.id, classroomId: room, recordedById: teacherId, recordedBy: teacherName, recordedAt: `${date}T${service === 'breakfast' ? '12' : service === 'lunch' ? '16' : '19'}:${String(10 + childIndex).padStart(2, '0')}:00.000Z` });
+        });
+      }
+    }
+  });
+  const cacfpExpenses: CacfpExpense[] = [
+    { id: 'cacfp-expense-1', centerId: center.id, date: ahead(-12), kind: 'expense', category: 'food', vendor: 'Gordon Food Service', amount: 84213, allocationPercent: 100, review: 'allowable', recordedBy: 'Sarah Johnson', updatedAt: ago(17_000) },
+    { id: 'cacfp-expense-2', centerId: center.id, date: ahead(-9), kind: 'expense', category: 'milk', vendor: 'Snowville Creamery', amount: 18640, allocationPercent: 100, review: 'allowable', recordedBy: 'Sarah Johnson', updatedAt: ago(13_000) },
+    { id: 'cacfp-expense-3', centerId: center.id, date: ahead(-4), kind: 'expense', category: 'labor', vendor: 'Cook — part-time hours', amount: 96000, allocationPercent: 60, review: 'pending', notes: 'Cook also covers classroom breaks; 60% charged to the food program.', recordedBy: 'Sarah Johnson', updatedAt: ago(6_000) },
+  ];
+  const taskYear = Number(today().slice(0, 4)) + (today().slice(5) > '10-15' ? 1 : 0);
+  const cacfpTasks: CacfpTask[] = ohioStarterTasks(taskYear).map((task, index) => ({ ...task, id: `cacfp-task-${index + 1}`, centerId: center.id }));
+
   const documents: CenterDocumentFile[] = [
     { id: 'document-1', centerId: center.id, uploadedById: 'user-admin', name: 'Daily attendance sheet (blank).pdf', category: 'attendance', contentType: 'application/pdf', size: 1180, uploadedBy: 'Sarah Johnson', uploadedAt: ago(14_000), dataUrl: tinyPdf('Daily Attendance Sheet', ['Bright Path Learning Center', 'Date: ____________  Classroom: ____________', '', 'Child name          Time in    Time out    Guardian signature', '________________    ______     _______     __________________', '________________    ______     _______     __________________', '________________    ______     _______     __________________']) },
     { id: 'document-2', centerId: center.id, audience: 'everyone', note: 'Please return a copy before your child’s first day.', uploadedById: 'user-admin', name: 'Immunization record form.pdf', category: 'medical', contentType: 'application/pdf', size: 1120, uploadedBy: 'Sarah Johnson', uploadedAt: ago(26_000), dataUrl: tinyPdf('Immunization Record', ['Bright Path Learning Center', 'Child: ____________________  DOB: ____________', '', 'Vaccine        Dose 1      Dose 2      Dose 3', 'DTaP           ______      ______      ______', 'MMR            ______      ______      ______', 'Varicella      ______      ______      ______']) },
@@ -315,7 +366,8 @@ export function createSeedStore(): DemoStore {
     { id: `time-${today()}-user-teacher-4`, centerId: center.id, userId: 'user-teacher-4', date: today(), clockIn: ago(230) },
   );
 
-  return { center, users, classrooms, children, activities, messages, invoices, curriculum, enrollments, events, meals, cacfpClaims, documents, attendanceLog, inspections, complaints, violations, correctiveActions, drills, complianceChecks, timeEntries };
+  return { center, users, classrooms, children, activities, messages, invoices, curriculum, enrollments, events, meals, cacfpClaims,
+    cacfpServings, cacfpServiceLogs, cacfpExceptions: [], cacfpProfiles, cacfpMenus, cacfpExpenses, cacfpTasks, cacfpAudit: [], documents, attendanceLog, inspections, complaints, violations, correctiveActions, drills, complianceChecks, timeEntries };
 }
 
 /** The demo center's id (Bright Path Learning Center in the seed above). */
@@ -325,7 +377,8 @@ export const DEMO_CENTER_ID = 'center-1';
 export function createCenterStore(center: Center, admin: User): DemoStore {
   return {
     center, users: [admin], classrooms: [], children: [], activities: [], messages: [], invoices: [], curriculum: [],
-    enrollments: [], events: [], meals: [], cacfpClaims: [], documents: [], attendanceLog: [], inspections: [],
+    enrollments: [], events: [], meals: [], cacfpClaims: [], cacfpServings: [], cacfpServiceLogs: [], cacfpExceptions: [], cacfpProfiles: [],
+    cacfpMenus: [], cacfpExpenses: [], cacfpTasks: [], cacfpAudit: [], documents: [], attendanceLog: [], inspections: [],
     complaints: [], violations: [], correctiveActions: [], drills: [], complianceChecks: [], timeEntries: [],
   };
 }

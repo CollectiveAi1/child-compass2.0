@@ -1,8 +1,8 @@
 import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import type { ActivityRecord, AttendanceStatus, CacfpClaim, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
-import { buildAdvancedReport, isAdvancedReport, STANDARD_CHECKLISTS, subscriptionLock, weekMondayOf, withoutPrivate, type TrainingView } from '@compass/shared';
+import type { ActivityRecord, AttendanceStatus, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import { buildAdvancedReport, cacfpSettingsOf, isAdvancedReport, publicCacfpSettings, STANDARD_CHECKLISTS, subscriptionLock, weekMondayOf, withoutPrivate, type TrainingView } from '@compass/shared';
 import { currentAccess, requireFeature, supportContact } from './planAccess';
 import { allow, authenticate, bearerToken, centerScope, roleFromToken, type AuthRequest } from './auth';
 import { store, today } from './store';
@@ -14,6 +14,7 @@ import { createPaymentsFromEnv, describeCard, PaymentError, type PaymentService 
 import { createAlertsFromEnv, type AdminAlerts } from './alerts';
 import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
 import { activityMeta, receivePhoto, registerMomentRoutes } from './moments';
+import { registerCacfpRoutes } from './cacfp';
 import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
 /** Sends a live update to everyone signed in to one center. */
@@ -112,13 +113,6 @@ const complianceCheckUpdateSchema = z.object({ status: z.enum(['compliant', 'act
 const checklistCategorySchema = z.enum(['monitoring', 'health_safety']);
 const complianceCheckCreateSchema = z.object({ category: checklistCategorySchema, item: z.string().trim().min(1).max(160) });
 const standardChecklistSchema = z.object({ category: checklistCategorySchema });
-const cacfpClaimCreateSchema = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/, 'Use a month like 2026-12.') });
-const cacfpClaimUpdateSchema = z.object({
-  status: z.enum(['draft', 'submitted', 'approved', 'paid']).optional(),
-  amount: z.number().int().min(0).max(100_000_000).optional(),
-  daysSubmitted: z.number().int().min(0).max(31).optional(),
-});
-
 // A child is "in someone's care" when the admin runs the center, the teacher
 // covers the child's classroom, or the parent is one of the child's guardians.
 function inCareOf(user: NonNullable<AuthRequest['user']>, child: { classroomId: string; guardianIds: string[] }): boolean {
@@ -199,18 +193,26 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
   const meals = user.role === 'parent' ? [] : data.meals;
   const cacfpClaims = user.role === 'admin' ? data.cacfpClaims : [];
   const isAdmin = user.role === 'admin';
+  // Teachers see the meal roster of their own classrooms and the menus, never eligibility, money or the audit history.
+  const cacfp = user.role === 'parent' ? {} : {
+    cacfpServings: data.cacfpServings.filter(item => isAdmin || roomIds.includes(item.classroomId)),
+    cacfpServiceLogs: data.cacfpServiceLogs.filter(item => isAdmin || roomIds.includes(item.classroomId)),
+    cacfpMenus: data.cacfpMenus,
+    ...(isAdmin ? { cacfpProfiles: data.cacfpProfiles, cacfpExceptions: data.cacfpExceptions, cacfpExpenses: data.cacfpExpenses, cacfpTasks: data.cacfpTasks, cacfpAudit: data.cacfpAudit } : {}),
+  };
   // Only the files shared with this person, without their bytes; GET /documents/:id serves those.
   const documents = data.documents.filter(document => canSee(user, document)).map(fileMeta);
   const attendanceLog = data.attendanceLog.filter(entry => visibleChildIds.includes(entry.childId));
   const timeEntries = isAdmin ? data.timeEntries : user.role === 'teacher' ? data.timeEntries.filter(entry => entry.userId === user.id) : [];
   const lock = subscriptionLock(data.center.subscription);
   // Square account details are the director's; everyone else sees the center profile only.
-  const { subscription: _subscription, ...centerProfile } = data.center;
+  const { subscription: _subscription, cacfp: _cacfp, ...centerProfile } = data.center;
+  const staffCenter = user.role === 'teacher' ? { ...centerProfile, cacfp: publicCacfpSettings(cacfpSettingsOf(data.center)) } : centerProfile;
   return {
-    center: isAdmin ? data.center : centerProfile, classrooms, children, activities: [...activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    center: isAdmin ? data.center : staffCenter, classrooms, children, activities: [...activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     messages: [...messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), invoices, curriculum, staff,
     guardians: isAdmin ? data.users.filter(item => item.role === 'parent') : [],
-    enrollments, events: data.events, meals, cacfpClaims, documents, attendanceLog,
+    enrollments, events: data.events, meals, cacfpClaims, ...cacfp, documents, attendanceLog,
     ...(user.role === 'parent' ? {} : { fileStorage: fileStorageInfo(files) }),
     ...(payments && user.role !== 'teacher' ? { payments: payments.info } : {}),
     ...(lock ? { lock } : {}),
@@ -908,42 +910,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     return res.json({ removed: req.params.checkId ?? req.params.claimId });
   });
 
-  // CACFP claims: a director opens a month's claim, and the days entered come
-  // from the meal counts recorded that month until the claim is submitted.
-  const mealDaysIn = (month: string) => new Set(store().meals.filter(meal => meal.date.startsWith(month)).map(meal => meal.date)).size;
-  const daysInMonth = (month: string) => new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
-  app.post('/api/cacfp-claims', authenticate, allow('admin'), (req: AuthRequest, res) => {
-    const body = parseBody(cacfpClaimCreateSchema, req.body, res);
-    if (!body) return;
-    const claims = store().cacfpClaims;
-    if (claims.some(claim => claim.month === body.month)) return res.status(409).json({ error: 'claim_exists', message: 'There is already a claim for that month.' });
-    const claim: CacfpClaim = { id: uid('claim'), centerId: req.user!.centerId, month: body.month, status: 'draft', amount: 0, daysSubmitted: mealDaysIn(body.month), daysInMonth: daysInMonth(body.month) };
-    claims.unshift(claim);
-    claims.sort((a, b) => b.month.localeCompare(a.month));
-    broadcast('data:updated', { type: 'cacfp_claim', id: claim.id });
-    return res.status(201).json(claim);
-  });
-
-  app.patch('/api/cacfp-claims/:claimId', authenticate, allow('admin'), (req: AuthRequest, res) => {
-    const body = parseBody(cacfpClaimUpdateSchema, req.body, res);
-    if (!body) return;
-    const claim = store().cacfpClaims.find(item => item.id === req.params.claimId && item.centerId === req.user!.centerId);
-    if (!claim) return res.status(404).json({ error: 'not_found', message: 'Claim not found.' });
-    Object.assign(claim, body);
-    if (claim.daysSubmitted > claim.daysInMonth) claim.daysSubmitted = claim.daysInMonth;
-    broadcast('data:updated', { type: 'cacfp_claim', id: claim.id });
-    return res.json(claim);
-  });
-
-  app.delete('/api/cacfp-claims/:claimId', authenticate, allow('admin'), (req: AuthRequest, res) => {
-    const claims = store().cacfpClaims;
-    const index = claims.findIndex(item => item.id === req.params.claimId && item.centerId === req.user!.centerId);
-    if (index < 0) return res.status(404).json({ error: 'not_found', message: 'Claim not found.' });
-    if (claims[index]!.status !== 'draft') return res.status(409).json({ error: 'claim_submitted', message: 'Only a draft claim can be removed.' });
-    claims.splice(index, 1);
-    broadcast('data:updated', { type: 'cacfp_claim', id: req.params.claimId });
-    return res.json({ removed: req.params.checkId ?? req.params.claimId });
-  });
+  registerCacfpRoutes(app, broadcast);
 
   app.post('/api/time-clock/clock-in', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
     const open = store().timeEntries.find(entry => entry.userId === req.user!.id && !entry.clockOut);

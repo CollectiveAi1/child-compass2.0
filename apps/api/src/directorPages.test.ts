@@ -60,7 +60,7 @@ describe('licensing checklists', () => {
 describe('CACFP claims and renewal', () => {
   beforeEach(() => { resetDemoStore(); store().cacfpClaims = []; store().meals = []; });
 
-  it('opens a claim with days filled from meal counts, then tracks its status and amount', async () => {
+  it('opens a claim with days filled from older meal counts, then moves it through review', async () => {
     const app = make();
     const admin = await login(app, 'admin@compass.demo');
     for (const date of ['2026-11-02', '2026-11-03']) {
@@ -71,8 +71,12 @@ describe('CACFP claims and renewal', () => {
     expect(claim.body).toMatchObject({ month: '2026-11', status: 'draft', daysSubmitted: 2, daysInMonth: 30, amount: 0 });
     expect((await request(app).post('/api/cacfp-claims').set(auth(admin)).send({ month: '2026-11' })).status).toBe(409);
 
-    const submitted = await request(app).patch(`/api/cacfp-claims/${claim.body.id}`).set(auth(admin)).send({ status: 'submitted', amount: 123456, daysSubmitted: 31 });
-    expect(submitted.body).toMatchObject({ status: 'submitted', amount: 123456, daysSubmitted: 30 });
+    // Status no longer changes by editing: it moves through certification, then a submission with a reference.
+    expect((await request(app).patch(`/api/cacfp-claims/${claim.body.id}`).set(auth(admin)).send({ status: 'submitted', amount: 123456 })).status).toBe(409);
+    expect((await request(app).post(`/api/cacfp-claims/${claim.body.id}/certify`).set(auth(admin)).send({ acknowledgeWarnings: true })).body.status).toBe('ready');
+    expect((await request(app).post(`/api/cacfp-claims/${claim.body.id}/status`).set(auth(admin)).send({ status: 'submitted', date: '2026-12-05' })).status).toBe(400);
+    const submitted = await request(app).post(`/api/cacfp-claims/${claim.body.id}/status`).set(auth(admin)).send({ status: 'submitted', amount: 123456, date: '2026-12-05', reference: 'CRRS-7781' });
+    expect(submitted.body).toMatchObject({ status: 'submitted', amount: 123456, submitted: { reference: 'CRRS-7781' } });
     // Only drafts can be removed.
     expect((await request(app).delete(`/api/cacfp-claims/${claim.body.id}`).set(auth(admin))).status).toBe(409);
 
