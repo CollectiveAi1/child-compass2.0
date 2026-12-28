@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { CheckCircle2, ClipboardList, Download, Hourglass, Pencil, Plus, Printer, Trash2, UserPlus, Users } from 'lucide-react';
-import type { DashboardData, EnrollmentApplication, EnrollmentChild, EnrollmentGuardian, EnrollmentStatus, InviteResult } from '@compass/shared';
+import type { DashboardData, EmailChangeResult, EnrollmentApplication, EnrollmentChild, EnrollmentGuardian, EnrollmentStatus, InviteResult } from '@compass/shared';
 import { childAge, primaryGuardian } from '@compass/shared';
 import { Button, Modal } from '../../components/ui';
-import { useAddEnrollment, useAddEnrollmentChild, useAddEnrollmentGuardian, useUpdateEnrollment } from '../../hooks/useCompass';
+import { useAddEnrollment, useAddEnrollmentChild, useAddEnrollmentGuardian, useChangeGuardianEmail, useUpdateEnrollment } from '../../hooks/useCompass';
 import { downloadCsv, printReport } from '../../lib/reports';
 import { enrollmentReport } from './reportDefs';
 import { fmtShortDate, roomName, SectionHead, StatCard, todayIso } from './common';
 import { InviteNotice, invitesFrom } from './invites';
+import { LockedEmailField } from './changeEmail';
 
 const STATUS_FLOW: EnrollmentStatus[] = ['inquiry', 'toured', 'waitlist', 'approved', 'enrolled', 'declined'];
 const STATUS_LABEL: Record<EnrollmentStatus, string> = { inquiry: 'New inquiry', toured: 'Toured', waitlist: 'Waitlist', approved: 'Approved', enrolled: 'Enrolled', declined: 'Declined' };
@@ -26,7 +27,7 @@ function ChildFields({ child, index, onChange, onRemove, data, removable }: { ch
   </div>;
 }
 
-function GuardianFields({ guardian, index, onChange, onRemove, removable, emailLocked = false }: { guardian: EnrollmentGuardian; index: number; onChange: (index: number, patch: Partial<EnrollmentGuardian>) => void; onRemove?: (index: number) => void; removable: boolean; emailLocked?: boolean }) {
+function GuardianFields({ guardian, index, onChange, onRemove, removable, emailLocked = false, onChangeEmail }: { guardian: EnrollmentGuardian; index: number; onChange: (index: number, patch: Partial<EnrollmentGuardian>) => void; onRemove?: (index: number) => void; removable: boolean; emailLocked?: boolean; onChangeEmail?: (email: string) => Promise<EmailChangeResult> }) {
   return <div className="guardian-block">
     <div className="guardian-block-head">
       <span>{index === 0 ? 'Guardian 1 · primary contact' : `Guardian ${index + 1}`}</span>
@@ -40,7 +41,9 @@ function GuardianFields({ guardian, index, onChange, onRemove, removable, emailL
       <label>Phone number<input required maxLength={30} value={guardian.phone} onChange={event => onChange(index, { phone: event.target.value })}/></label>
       <label>Email{index === 0 ? '' : ' (optional)'}<input type="email" required={index === 0 && !emailLocked} disabled={emailLocked} maxLength={120} value={guardian.email ?? ''} onChange={event => onChange(index, { email: event.target.value })}/></label>
     </div>
-    {emailLocked ? <small className="field-hint">This email is how {guardian.name.split(' ')[0] || 'this guardian'} signs in to the parent app, so it can’t be changed here.</small> : null}
+    {emailLocked && onChangeEmail ? <LockedEmailField first={guardian.name.split(' ')[0] || 'This guardian'} email={guardian.email ?? ''} what="the parent app"
+      onChange={onChangeEmail} onChanged={result => onChange(index, { email: result.email })}/>
+      : emailLocked ? <small className="field-hint">This email is how {guardian.name.split(' ')[0] || 'this guardian'} signs in to the parent app.</small> : null}
     <div className="form-row">
       <label>Employer name (optional)<input maxLength={120} value={guardian.employer ?? ''} onChange={event => onChange(index, { employer: event.target.value })} placeholder="Where they work"/></label>
       <label>Employer phone (optional)<input type="tel" maxLength={30} value={guardian.employerPhone ?? ''} onChange={event => onChange(index, { employerPhone: event.target.value })}/></label>
@@ -131,6 +134,7 @@ function AddGuardianModal({ application, onClose }: { application: EnrollmentApp
 // can change here too; after it, each child's record is edited on Children.
 function EditFamilyModal({ data, application, onClose }: { data: DashboardData; application: EnrollmentApplication; onClose: () => void }) {
   const update = useUpdateEnrollment();
+  const changeEmail = useChangeGuardianEmail();
   const enrolled = application.status === 'enrolled';
   const lockedEmails = enrolled ? application.guardians.map(guardian => Boolean(guardian.email?.trim())) : [];
   const [form, setForm] = useState({ homeAddress: application.homeAddress, requestedStart: application.requestedStart, notes: application.notes });
@@ -156,6 +160,7 @@ function EditFamilyModal({ data, application, onClose }: { data: DashboardData; 
     }}>
       <fieldset className="mini-fieldset"><legend>Guardians</legend>
         {guardians.map((guardian, index) => <GuardianFields key={index} guardian={guardian} index={index} onChange={setGuardian} emailLocked={lockedEmails[index] ?? false}
+          onChangeEmail={email => changeEmail.mutateAsync({ enrollmentId: application.id, index, email }) as Promise<EmailChangeResult>}
           onRemove={index => setGuardians(current => current.filter((_, i) => i !== index))} removable={!enrolled && guardians.length > 1}/>)}
         <Button type="button" className="button-teal button-compact" disabled={guardians.length >= 4} onClick={() => setGuardians(current => [...current, emptyGuardian()])}><Plus size={14}/> Add another guardian</Button>
         {enrolled ? <p className="field-hint">A guardian you add with an email gets an invite to the parent app for this family’s children.</p> : null}

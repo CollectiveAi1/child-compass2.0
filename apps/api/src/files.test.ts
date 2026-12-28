@@ -312,6 +312,8 @@ describe('center files across centers', () => {
       async setPassword(value) { if (value !== token) throw new IdentityError('expired', 401, 'link_expired'); },
       async sendPasswordReset() { /* not used */ },
       async invite() { token = 'one-time-invite-link-token'; return '00000000-0000-4000-8000-000000000001'; },
+      async findByEmail() { return undefined; },
+      async changeEmail() { /* not used */ },
     };
     const { app } = createApp(undefined, shop, { data: createMemoryCenters(), identity, demoLogin: true, openSignup: true, appUrl: 'https://compass.test' });
     const demoAdmin = await login(app, 'admin@compass.demo');

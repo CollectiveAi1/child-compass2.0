@@ -1,10 +1,10 @@
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
 import { z } from 'zod';
-import type { AuthConfig, Child, InviteResult, PlanOffer, User } from '@compass/shared';
+import type { AuthConfig, Child, EmailChangeResult, InviteResult, PlanOffer, User } from '@compass/shared';
 import { withoutPrivate } from '@compass/shared';
 import { hasPrivateSecret, signUser } from './auth';
 import type { AdminAlerts } from './alerts';
-import { IdentityError, type Identity } from './identity';
+import { IdentityError, type AuthAccount, type Identity } from './identity';
 import { CenterNotFound, type CenterData } from './persistence';
 import { DEMO_CENTER_ID, createCenterStore, store, today } from './store';
 
@@ -87,6 +87,57 @@ export async function tryInvite(ctx: AccountContext, req: Request, user: User): 
     if (!(error instanceof IdentityError)) console.error('Invite failed:', error);
     return { email: user.email, status: 'failed', message: error instanceof IdentityError ? error.message : 'The invite email could not be sent. Try again from the family file.' };
   }
+}
+
+/** Another person in the center in scope already signs in with this email. */
+export function emailTaken(email: string, exceptUserId?: string): boolean {
+  const wanted = email.trim().toLowerCase();
+  return store().users.some(item => item.id !== exceptUserId && item.email.trim().toLowerCase() === wanted);
+}
+
+/**
+ * Changes the email a staff member or parent signs in with, keeping the same
+ * person: the same app user (so their children, messages, photos and history
+ * stay theirs) and the same Supabase Auth account (so a password they set
+ * still works). Their family files follow the new address too.
+ *
+ * Someone who has not accepted their invite yet gets a fresh one at the new
+ * address. The Auth account is only touched when compass.members links it to
+ * exactly this person in this center.
+ */
+export async function changeLoginEmail(ctx: AccountContext, req: Request, user: User, newEmail: string): Promise<EmailChangeResult> {
+  const email = newEmail.trim();
+  const previousEmail = user.email;
+  if (emailTaken(email, user.id)) throw new IdentityError('Someone else at this center already signs in with that email.', 409, 'email_exists');
+  const applyToRecords = () => {
+    const before = previousEmail.trim().toLowerCase();
+    user.email = email;
+    for (const application of store().enrollments) {
+      if (application.centerId !== user.centerId) continue;
+      for (const guardian of application.guardians) if (guardian.email?.trim().toLowerCase() === before) guardian.email = email;
+    }
+  };
+  if (!ctx.identity) {
+    applyToRecords();
+    return { email, previousEmail, account: 'none', invites: [] };
+  }
+  const identity = ctx.identity;
+  // This person's own Auth account under an address, or undefined.
+  const ownAccount = async (address: string): Promise<AuthAccount | undefined> => {
+    const account = await identity.findByEmail(address);
+    if (!account) return undefined;
+    const member = await ctx.data.member(account.id);
+    return member && member.centerId === user.centerId && member.userId === user.id ? account : undefined;
+  };
+  // A change that reached Supabase but not the center's records last time is found under the new address.
+  const account = await ownAccount(previousEmail) ?? (email.toLowerCase() !== previousEmail.trim().toLowerCase() ? await ownAccount(email) : undefined);
+  const holder = await identity.findByEmail(email);
+  if (holder && holder.id !== account?.id) throw new IdentityError('That email already has a Child Care Compass account.', 409, 'email_exists');
+  if (account && account.email.toLowerCase() !== email.toLowerCase()) await identity.changeEmail(account.id, email, account.confirmed);
+  applyToRecords();
+  if (account?.confirmed) return { email, previousEmail, account: 'moved', invites: [] };
+  // Not accepted yet (or never invited): the invite goes to the new address, on the same account when there is one.
+  return { email, previousEmail, account: 'invited', invites: [await tryInvite(ctx, req, user)] };
 }
 
 /**

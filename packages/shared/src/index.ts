@@ -102,6 +102,21 @@ export interface InviteResult {
   message?: string;
 }
 
+/**
+ * A director changed someone's sign-in email, from POST /api/staff/:id/email
+ * or POST /api/enrollments/:id/guardians/:index/email. The person keeps the
+ * same account: 'moved' means they already set a password and now sign in with
+ * the new address and that same password; 'invited' means they had not set one
+ * yet, so the new address gets the invite; 'none' means no sign-in is set up
+ * on this server (demo), so only the records changed.
+ */
+export interface EmailChangeResult {
+  email: string;
+  previousEmail: string;
+  account: 'moved' | 'invited' | 'none';
+  invites: InviteResult[];
+}
+
 export interface Center {
   id: string;
   name: string;
