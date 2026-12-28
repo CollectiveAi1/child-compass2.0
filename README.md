@@ -69,7 +69,25 @@ Families pay invoices by card from the parent portal’s Billing tab. Square’s
 
 Without these variables the Billing tab tells families to pay the office, and directors keep recording payments by hand. The offline demo file never takes card payments.
 
-Family card payments charge into the single Square account set here. Once center subscriptions are on (below), many centers share this server, so family card payments stay off unless `SQUARE_FAMILY_PAYMENTS=on` confirms the server runs one center's own Square account.
+Family card payments charge into the single Square account set here. Once center subscriptions are on (below), many centers share this server, so family card payments stay off unless `SQUARE_FAMILY_PAYMENTS=on` confirms the server runs one center's own Square account. To let every center collect into its own account, use Connect Square (next section).
+
+### Each center's own Square account (Connect Square)
+
+With many centers on one server, tuition has to reach each center's own Square account, not the platform account that collects subscriptions. Directors link it themselves under **Billing → Card payments → Connect Square**: they sign in to Square, approve card payments for the app, and pick the location that receives tuition if their account has several. From then on parents' invoice payments are charged with that center's own Square token and location. A center that has linked Square is never charged into the platform account, even when Square later stops accepting the link (the director sees "Reconnect Square" and families see "pay the office" until they do).
+
+Tokens are encrypted with AES-256-GCM (bound to the center) before they reach the database (`compass.square_connections`, migration `20261228090000`), refreshed once a week before a charge, and never sent to a browser. Disconnecting removes them and gives the grant back in Square.
+
+1. In the Square Developer Console, open the platform application and go to **OAuth** (Sandbox tab first). Set the **Redirect URL** to `https://www.childcarecompass.net/api/square/oauth/callback` (your `APP_URL` + `/api/square/oauth/callback`) and copy the **Application secret**.
+2. Set these in Vercel and redeploy:
+
+| Variable | What it is |
+| --- | --- |
+| `SQUARE_APPLICATION_SECRET` | The OAuth application secret (secret) |
+| `COMPASS_SQUARE_TOKEN_KEY` | 32 random bytes that encrypt stored tokens, e.g. `openssl rand -base64 32` (secret; keep it, or every center must reconnect) |
+| `SQUARE_CONNECT_APPLICATION_ID`, `SQUARE_CONNECT_ENVIRONMENT` | Optional: a different Square app and environment for Connect Square than `SQUARE_APPLICATION_ID` / `SQUARE_ENVIRONMENT`, e.g. a sandbox app on a preview deployment |
+| `SQUARE_PLATFORM_FEE_PERCENT` | Optional, default off: a share of each family payment Square sends to the app's own account (0 to 10). Asks centers for one more permission, so centers that linked before it was set must reconnect |
+
+3. Sandbox test: in the Developer Console open the sandbox test account's Square Dashboard (Square's sandbox permission page only works while it is open in the same browser), then press Connect Square as a director, approve, and pay an invoice from a parent account with `4111 1111 1111 1111`.
 
 ### Center subscriptions (Square)
 

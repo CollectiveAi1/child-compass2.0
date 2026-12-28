@@ -139,6 +139,40 @@ export interface Center {
   timeZone?: string;
   /** CACFP site settings (see cacfp.ts). Teachers and families get only the service schedule. */
   cacfp?: Partial<CacfpSettings>;
+  /**
+   * The center's own Square account, linked by its director through Square
+   * OAuth, that family card payments go into. Directors only; the tokens
+   * themselves never leave the server.
+   */
+  squareConnection?: CenterSquareConnection;
+}
+
+// ---- Each center's own Square account (family card payments) ----
+
+export interface SquareLocationChoice { id: string; name: string; currency: string }
+
+export interface CenterSquareConnection {
+  /**
+   * connected: families can pay by card into locationId.
+   * choose_location: Square linked, but the account has several locations and the director picks one.
+   * needs_reconnect: Square stopped accepting the link (revoked in Square, or expired); card payments are off until the director reconnects.
+   */
+  status: 'connected' | 'choose_location' | 'needs_reconnect';
+  merchantId: string;
+  businessName?: string;
+  locationId?: string;
+  locationName?: string;
+  /** The location's currency; charges are made in it. */
+  currency?: string;
+  /** The account's locations that take card payments, so the director can choose or change one. */
+  locations: SquareLocationChoice[];
+  connectedAt: string;
+  connectedBy: string;
+}
+
+/** Directors only: the server lets each center link its own Square account. */
+export interface SquareConnectInfo {
+  environment: 'sandbox' | 'production';
 }
 
 // ---- Center subscriptions (Square) ----
@@ -822,6 +856,8 @@ export interface DashboardData {
   fileStorage?: FileStorageInfo;
   /** Present for directors and families once Square card payments are set up. */
   payments?: PaymentsInfo;
+  /** Directors only: present when the server lets this center link its own Square account. */
+  squareConnect?: SquareConnectInfo;
   /** Set while the center's subscription is locked (directors see the dashboard read-only). */
   lock?: 'canceled' | 'paused' | 'past_due';
   /** Directors only: the server sells Child Care Compass plans through Square. */

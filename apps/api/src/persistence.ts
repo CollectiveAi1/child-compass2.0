@@ -35,7 +35,22 @@ export interface StorageBackend {
   putCheckout(email: string, centerId: string): Promise<void>;
   /** The center a director at this email asked to subscribe, if they asked in the last 30 days. */
   checkoutCenter(email: string): Promise<string | undefined>;
+  /** A center's Square OAuth tokens (encrypted by the API before they reach storage). */
+  squareTokens(centerId: string): Promise<StoredSquareTokens | undefined>;
+  putSquareTokens(centerId: string, tokens: StoredSquareTokens): Promise<void>;
+  /** Forgets a center's Square tokens; answers the merchant they were for and how many other centers still link it. */
+  removeSquareTokens(centerId: string): Promise<{ merchantId?: string; sharedWith: number }>;
 }
+
+/**
+ * A center's Square OAuth tokens as storage holds them. accessToken and
+ * refreshToken are ciphertext (see squareConnect.ts): the database never holds
+ * a usable token.
+ */
+export interface StoredSquareTokens { merchantId: string; accessToken: string; refreshToken: string; expiresAt: string; scopes: string }
+
+/** Each center's Square tokens, kept apart from its records so they are never sent to a browser. */
+export type SquareTokenStore = Pick<StorageBackend, 'squareTokens' | 'putSquareTokens' | 'removeSquareTokens'>;
 
 /** Which center each Square subscription pays for, kept beside the centers. */
 export type SubscriptionIndex = Pick<StorageBackend, 'subscriptionCenter' | 'claimSubscription' | 'putCheckout' | 'checkoutCenter'>;
@@ -52,6 +67,7 @@ export interface CenterData {
   member(authUserId: string): Promise<Member | undefined>;
   putMember(member: Member): Promise<boolean>;
   subscriptions: SubscriptionIndex;
+  squareTokens: SquareTokenStore;
 }
 
 export class CenterNotFound extends Error {
@@ -285,6 +301,25 @@ export function createPersistence(backend: StorageBackend, options: { seedDemo?:
       putCheckout: (email, centerId) => backend.putCheckout(email, centerId),
       checkoutCenter: email => backend.checkoutCenter(email),
     },
+    squareTokens: {
+      squareTokens: centerId => backend.squareTokens(centerId),
+      putSquareTokens: (centerId, tokens) => backend.putSquareTokens(centerId, tokens),
+      removeSquareTokens: centerId => backend.removeSquareTokens(centerId),
+    },
+  };
+}
+
+/** Square tokens kept in this process's memory (memory mode and tests). */
+export function memorySquareTokens(): SquareTokenStore {
+  const tokens = new Map<string, StoredSquareTokens>();
+  return {
+    async squareTokens(centerId) { const found = tokens.get(centerId); return found ? { ...found } : undefined; },
+    async putSquareTokens(centerId, value) { tokens.set(centerId, { ...value }); },
+    async removeSquareTokens(centerId) {
+      const merchantId = tokens.get(centerId)?.merchantId;
+      tokens.delete(centerId);
+      return { merchantId, sharedWith: merchantId ? [...tokens.values()].filter(item => item.merchantId === merchantId).length : 0 };
+    },
   };
 }
 
@@ -339,6 +374,7 @@ export function createMemoryCenters(): CenterData {
       return true;
     },
     subscriptions: memorySubscriptionIndex(),
+    squareTokens: memorySquareTokens(),
   };
 }
 
@@ -369,6 +405,14 @@ export function supabaseBackend(url: string, publishableKey: string, storageKey:
     claimSubscription: async (id, centerId, customerId) => (await rpc<{ centerId: string }>('compass_subscription_claim', JSON.stringify({ p_key: storageKey, p_subscription: id, p_center: centerId, p_customer: customerId }))).centerId,
     putCheckout: async (email, centerId) => { await rpc('compass_checkout_put', JSON.stringify({ p_key: storageKey, p_email: email, p_center: centerId })); },
     checkoutCenter: async email => (await rpc<{ centerId: string | null }>('compass_checkout_get', JSON.stringify({ p_key: storageKey, p_email: email }))).centerId ?? undefined,
+    squareTokens: async centerId => (await rpc<StoredSquareTokens | null>('compass_square_tokens_get', JSON.stringify({ p_key: storageKey, p_center: centerId }))) ?? undefined,
+    putSquareTokens: async (centerId, tokens) => {
+      await rpc('compass_square_tokens_put', JSON.stringify({ p_key: storageKey, p_center: centerId, p_merchant: tokens.merchantId, p_access: tokens.accessToken, p_refresh: tokens.refreshToken, p_expires: tokens.expiresAt || null, p_scopes: tokens.scopes }));
+    },
+    removeSquareTokens: async centerId => {
+      const result = await rpc<{ merchantId: string | null; sharedWith: number }>('compass_square_tokens_delete', JSON.stringify({ p_key: storageKey, p_center: centerId }));
+      return { merchantId: result.merchantId ?? undefined, sharedWith: result.sharedWith ?? 0 };
+    },
   };
 }
 

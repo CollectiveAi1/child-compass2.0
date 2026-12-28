@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from './app';
 import { signUser } from './auth';
-import { createPersistence, createSupabasePersistence, memorySubscriptionIndex, supabaseBackend, type Member, type StorageBackend } from './persistence';
+import { createPersistence, createSupabasePersistence, memorySquareTokens, memorySubscriptionIndex, supabaseBackend, type Member, type StorageBackend } from './persistence';
 import { createCenterStore, resetDemoStore } from './store';
 import { createThinkificShop } from './thinkific';
 
@@ -44,6 +44,7 @@ function fakeDatabase() {
       return true;
     },
     ...memorySubscriptionIndex(),
+    ...memorySquareTokens(),
   };
   const demo = () => centers.get('center-1');
   return { backend, centers, members, failures, get rows() { return demo()?.rows ?? new Map<string, StoredRow>(); }, get revision() { return demo()?.revision ?? 0; } };
@@ -213,5 +214,20 @@ describe('Supabase settings', () => {
 
     fetchMock.mockResolvedValueOnce(new Response('{"message":"invalid storage key"}', { status: 400 }));
     await expect(backend.sync('center-1', 0)).rejects.toThrow(/compass_center_sync failed with 400/);
+  });
+
+  it('keeps each center’s Square tokens through their own key-guarded RPCs', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('null', { status: 200 }));
+    const backend = supabaseBackend('https://ref.supabase.co', 'sb_publishable_x', 'storage-secret', fetchMock as unknown as typeof fetch);
+    expect(await backend.squareTokens('center-1')).toBeUndefined();
+    await backend.putSquareTokens('center-1', { merchantId: 'M1', accessToken: 'v1.a.b.c', refreshToken: 'v1.d.e.f', expiresAt: '2027-01-27T00:00:00Z', scopes: 'PAYMENTS_WRITE' });
+    fetchMock.mockResolvedValueOnce(new Response('{"merchantId":"M1","sharedWith":0}', { status: 200 }));
+    expect(await backend.removeSquareTokens('center-1')).toEqual({ merchantId: 'M1', sharedWith: 0 });
+    const calls = fetchMock.mock.calls.map(([url, init]) => [String(url).split('/rpc/')[1], JSON.parse(String(init!.body))]);
+    expect(calls).toEqual([
+      ['compass_square_tokens_get', { p_key: 'storage-secret', p_center: 'center-1' }],
+      ['compass_square_tokens_put', { p_key: 'storage-secret', p_center: 'center-1', p_merchant: 'M1', p_access: 'v1.a.b.c', p_refresh: 'v1.d.e.f', p_expires: '2027-01-27T00:00:00Z', p_scopes: 'PAYMENTS_WRITE' }],
+      ['compass_square_tokens_delete', { p_key: 'storage-secret', p_center: 'center-1' }],
+    ]);
   });
 });
