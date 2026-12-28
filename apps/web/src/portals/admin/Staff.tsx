@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { BadgeCheck, BookOpenCheck, CalendarClock, Download, Eye, EyeOff, GraduationCap, FileText, FolderOpen, Mail, Paperclip, Pencil, Phone, Printer, Share2, ShieldAlert, Timer, Trash2, Upload, UserPlus, Users, X } from 'lucide-react';
-import type { CenterDocument, CredentialKind, DashboardData, EmploymentType, InviteResult, ShiftTimes, StaffCredential, StaffImmunization, User, Weekday, WorkSchedule } from '@compass/shared';
+import type { CenterDocument, CredentialKind, DashboardData, EmailChangeResult, EmploymentType, InviteResult, ShiftTimes, StaffCredential, StaffImmunization, User, Weekday, WorkSchedule } from '@compass/shared';
 import { CREDENTIAL_KIND_LABELS, CREDENTIAL_KINDS, DOCUMENT_CATEGORIES, formatMinutes, timeEntryMinutes, WEEKDAY_LABELS, WEEKDAYS, weekMondayOf } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
 import { FileForm } from '../../components/FileCabinet';
-import { useAddStaff, useAddTimeEntry, useDeleteDocument, useDeleteTimeEntry, useUpdateStaff } from '../../hooks/useCompass';
+import { useAddStaff, useAddTimeEntry, useChangeStaffEmail, useDeleteDocument, useDeleteTimeEntry, useUpdateStaff } from '../../hooks/useCompass';
+import { LockedEmailField } from './changeEmail';
 import { categoryLabel, downloadCenterFile, isStaffRecord } from '../../lib/files';
 import { formatBytes } from '../../lib/reports';
 import { useSession } from '../../lib/session';
@@ -110,6 +111,7 @@ const KIND_ICON: Record<CredentialKind, ReactNode> = { credential: <BadgeCheck s
 function StaffModal({ data, member, onClose }: { data: DashboardData; member?: User; onClose: () => void }) {
   const create = useAddStaff();
   const update = useUpdateStaff();
+  const changeEmail = useChangeStaffEmail();
   const [form, setForm] = useState({
     name: member?.name ?? '', email: member?.email ?? '', title: member?.title ?? 'Teacher', phone: member?.phone ?? '', classroomIds: member?.classroomIds ?? [], credentials: member?.credentials ?? [],
     hiredOn: member?.hiredOn ?? todayIso(), endedOn: member?.endedOn ?? '', employment: member?.employment ?? '' as EmploymentType | '', schedule: member?.schedule ?? {} as WorkSchedule,
@@ -154,9 +156,10 @@ function StaffModal({ data, member, onClose }: { data: DashboardData; member?: U
     }}>
       <div className="form-row">
         <label>Full name<input required maxLength={80} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
-        <label>Email<input type="email" required value={form.email} disabled={!!member} title={member ? 'This email is how they sign in, so it can’t be changed here.' : undefined} onChange={event => setForm({ ...form, email: event.target.value })}/></label>
+        <label>Email<input type="email" required value={form.email} disabled={!!member} title={member ? 'This email is how they sign in. Use Change email to correct it.' : undefined} onChange={event => setForm({ ...form, email: event.target.value })}/></label>
       </div>
-      {member ? <small className="field-hint">The email is how {member.name.split(' ')[0]} signs in, so it can’t be changed here.</small> : null}
+      {member ? <LockedEmailField first={member.name.split(' ')[0] || 'This team member'} email={form.email} what="Child Care Compass"
+        onChange={email => changeEmail.mutateAsync({ staffId: member.id, email }) as Promise<EmailChangeResult>} onChanged={result => setForm(current => ({ ...current, email: result.email }))}/> : null}
       <div className="form-row">
         <label>Title<input maxLength={60} value={form.title} onChange={event => setForm({ ...form, title: event.target.value })}/></label>
         <label>Phone<input maxLength={30} value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })}/></label>

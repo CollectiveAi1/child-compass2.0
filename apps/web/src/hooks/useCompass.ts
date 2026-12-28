@@ -121,6 +121,10 @@ export const useAddEnrollmentChild = () => useCompassMutation<{ enrollmentId: st
 export const useAddEnrollmentGuardian = () => useCompassMutation<{ enrollmentId: string } & EnrollmentGuardian>(v => `/enrollments/${v.enrollmentId}/guardians`, 'POST', ({ enrollmentId: _id, ...rest }) => rest);
 export const useAddStaff = () => useCompassMutation<NewStaffInput>(() => '/staff', 'POST', v => v);
 export const useInviteGuardian = () => useCompassMutation<{ childId: string; name: string; email: string }>(v => `/children/${v.childId}/guardians`, 'POST', ({ childId: _id, ...rest }) => rest);
+/** Changes the email a parent signs in with, from their family file. The answer is an EmailChangeResult. */
+export const useChangeGuardianEmail = () => useCompassMutation<{ enrollmentId: string; index: number; email: string }>(v => `/enrollments/${v.enrollmentId}/guardians/${v.index}/email`, 'POST', v => ({ email: v.email }));
+/** Changes the email a team member signs in with. The answer is an EmailChangeResult. */
+export const useChangeStaffEmail = () => useCompassMutation<{ staffId: string; email: string }>(v => `/staff/${v.staffId}/email`, 'POST', v => ({ email: v.email }));
 export const useResendInvite = () => useCompassMutation<{ userId: string }>(v => `/users/${v.userId}/invite`, 'POST', () => ({}));
 export const useUpdateStaff = () => useCompassMutation<StaffDetailsInput & { staffId: string; name?: string }>(v => `/staff/${v.staffId}`, 'PATCH', ({ staffId: _id, ...rest }) => rest);
 export const useRecordMeal = () => useCompassMutation<{ date: string; meal: MealType; childCount: number; adultCount: number }>(() => '/meals', 'POST', v => v);

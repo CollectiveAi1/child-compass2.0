@@ -1203,3 +1203,11 @@ span.moment-thumb{min-height:0}
 .teacher-meals .subsection-title{margin-top:10px}
 @media(max-width:1180px){.claim-summary{grid-template-columns:1fr 1fr}}
 @media(max-width:640px){.claim-summary{grid-template-columns:1fr}.roster-list{grid-template-columns:1fr}.roster-controls{display:grid}.roster-controls select,.roster-controls input{min-width:0;width:100%}.status-legend>div{grid-template-columns:1fr;gap:2px}.roster-panel>header{flex-direction:column}.service-chips button{min-width:0;flex:1 1 44%}}
+
+/* A sign-in email a director can correct (family file, staff). */
+.locked-email{margin-top:4px}
+.locked-email-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.locked-email-row .field-hint{margin-top:0}
+.locked-email-edit{display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:12px;background:#f1f6f5;border:1px solid #d8e6e3;margin-top:6px}
+.locked-email-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.locked-email .form-success,.locked-email .form-error{margin:8px 0 0}

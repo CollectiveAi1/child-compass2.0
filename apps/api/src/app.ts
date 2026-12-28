@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import type { ActivityRecord, AttendanceStatus, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import type { EmailChangeResult, ActivityRecord, AttendanceStatus, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
 import { buildAdvancedReport, cacfpSettingsOf, isAdvancedReport, publicCacfpSettings, STANDARD_CHECKLISTS, subscriptionLock, weekMondayOf, withoutPrivate, type TrainingView } from '@compass/shared';
 import { currentAccess, requireFeature, supportContact } from './planAccess';
 import { allow, authenticate, bearerToken, centerScope, roleFromToken, type AuthRequest } from './auth';
@@ -15,7 +15,7 @@ import { createAlertsFromEnv, type AdminAlerts } from './alerts';
 import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
 import { activityMeta, receivePhoto, registerMomentRoutes } from './moments';
 import { registerCacfpRoutes } from './cacfp';
-import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
+import { asyncRoute, changeLoginEmail, emailTaken, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
 /** Sends a live update to everyone signed in to one center. */
 type Broadcast = (event: string, payload: unknown, centerId: string) => void;
@@ -36,6 +36,8 @@ const childCreateSchema = z.object({
   guardianEmail: z.string().trim().email().max(120).optional().or(z.literal('').transform(() => undefined)),
   notes: z.string().max(400).optional(), authorizedPickup: z.array(z.string().max(80)).max(8).optional(),
 });
+// A new sign-in email for a staff member or a family's guardian.
+const emailChangeSchema = z.object({ email: z.string().trim().email('Enter a full email address, like name@example.com.').max(120) });
 const guardianInviteSchema = z.object({ name: z.string().trim().min(1).max(80), email: z.string().trim().email().max(120) });
 const subsidySchema = z.object({ program: z.string().min(1).max(60), caseNumber: z.string().max(40), weeklyRate: z.number().int().min(0).max(10_000_000), weeklyCopay: z.number().int().min(0).max(10_000_000) });
 const childUpdateSchema = z.object({
@@ -627,7 +629,10 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     const invites: InviteOutcome[] = [];
     if (body.guardians) {
       const knownEmails = new Set(application.guardians.map(guardian => guardian.email?.trim().toLowerCase()).filter(Boolean));
-      application.guardians = body.guardians;
+      // On an enrolled family a guardian's email may be a parent's sign-in, so
+      // it only changes through POST …/guardians/:index/email, never here.
+      const before = application.guardians;
+      application.guardians = enrolled ? body.guardians.map((guardian, index) => before[index]?.email?.trim() ? { ...guardian, email: before[index]!.email } : guardian) : body.guardians;
       if (enrolled) {
         // Keep the family's child records in step, and give a guardian who
         // now has an email a parent login, as enrolling would have.
@@ -682,6 +687,44 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     return res.json(invites.length ? { ...application, invites } : application);
   }));
 
+  // Corrects a guardian's email on a family file. When it is a parent's
+  // sign-in, the parent keeps the same account and signs in with the new
+  // address (see changeLoginEmail); otherwise the file just takes the new
+  // address, and on an enrolled family it gets a parent login and an invite.
+  app.post('/api/enrollments/:enrollmentId/guardians/:index/email', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const body = parseBody(emailChangeSchema, req.body, res);
+    if (!body) return;
+    const application = store().enrollments.find(item => item.id === req.params.enrollmentId && item.centerId === req.user!.centerId);
+    const index = Number(req.params.index);
+    const guardian = application && Number.isInteger(index) ? application.guardians[index] : undefined;
+    if (!application || !guardian) return res.status(404).json({ error: 'not_found', message: 'Guardian not found on this family file.' });
+    const previous = guardian.email?.trim() ?? '';
+    if (!previous) return res.status(409).json({ error: 'conflict', message: 'This guardian has no email yet. Type it in and save the family file.' });
+    if (previous.toLowerCase() === body.email.toLowerCase()) return res.status(409).json({ error: 'conflict', message: 'That is already this guardian’s email.' });
+    const person = store().users.find(item => item.centerId === req.user!.centerId && item.email.trim().toLowerCase() === previous.toLowerCase());
+    if (person && person.role !== 'parent') return res.status(409).json({ error: 'conflict', message: 'That email is a team member’s sign-in. Change it on the Staff page instead.' });
+    let result: EmailChangeResult;
+    if (person) {
+      result = await changeLoginEmail(accounts, req, person, body.email);
+    } else {
+      if (emailTaken(body.email)) return res.status(409).json({ error: 'email_exists', message: 'Someone else at this center already signs in with that email.' });
+      guardian.email = body.email;
+      const invites: InviteOutcome[] = [];
+      if (application.status === 'enrolled') {
+        let parent: User | undefined;
+        for (const child of enrolledChildren(application)) {
+          const { user, created } = linkGuardian(child, { name: guardian.name, email: body.email });
+          if (created) parent = user;
+          broadcast('data:updated', { type: 'child', id: child.id });
+        }
+        if (parent) invites.push(await tryInvite(accounts, req, parent));
+      }
+      result = { email: body.email, previousEmail: previous, account: invites.some(invite => invite.status !== 'skipped') ? 'invited' : 'none', invites };
+    }
+    broadcast('data:updated', { type: 'enrollment', id: application.id });
+    return res.json({ ...result, application });
+  }));
+
   app.post('/api/staff', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
     const body = parseBody(staffCreateSchema, req.body, res);
     if (!body) return;
@@ -713,6 +756,18 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     broadcast('data:updated', { type: 'staff', id: member.id });
     return res.json(member);
   });
+
+  // Changes the email a team member signs in with; they keep the same account.
+  app.post('/api/staff/:staffId/email', authenticate, allow('admin'), asyncRoute(async (req: AuthRequest, res) => {
+    const body = parseBody(emailChangeSchema, req.body, res);
+    if (!body) return;
+    const member = store().users.find(user => user.id === req.params.staffId && user.centerId === req.user!.centerId && user.role !== 'parent');
+    if (!member) return res.status(404).json({ error: 'not_found', message: 'Team member not found.' });
+    if (member.email.trim().toLowerCase() === body.email.toLowerCase()) return res.status(409).json({ error: 'conflict', message: 'That is already their email.' });
+    const result = await changeLoginEmail(accounts, req, member, body.email);
+    broadcast('data:updated', { type: 'staff', id: member.id });
+    return res.json({ ...result, user: member });
+  }));
 
   app.post('/api/meals', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
     const body = parseBody(mealSchema, req.body, res);
