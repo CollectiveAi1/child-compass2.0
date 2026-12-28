@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Activity, AttendanceEntry, CacfpClaim, Center, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import type { ActivityRecord, AttendanceEntry, CacfpClaim, Center, CenterDocumentFile, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
 
 // The working copy of center data that every route reads and mutates. Without a
 // database it is plain in-memory demo data; with Supabase configured (see
@@ -10,7 +10,7 @@ export interface DemoStore {
   users: User[];
   classrooms: Classroom[];
   children: Child[];
-  activities: Activity[];
+  activities: ActivityRecord[];
   messages: Message[];
   invoices: Invoice[];
   curriculum: Curriculum[];
@@ -149,7 +149,7 @@ export function createSeedStore(): DemoStore {
     };
   });
 
-  const activities: Activity[] = [
+  const activities: ActivityRecord[] = [
     { id: 'activity-1', centerId: center.id, classroomId: 'room-sunbeams', childIds: ['child-1', 'child-2', 'child-3'], authorId: 'user-teacher', authorName: 'Jordan Ellis', type: 'moment', title: 'Garden explorers', body: 'Tiny hands, huge discoveries. We found a ladybug and counted all seven spots together.', mediaUrl: 'compass://moment-photo', createdAt: ago(38), likedBy: ['user-parent'] },
     { id: 'activity-2', centerId: center.id, classroomId: 'room-sunbeams', childIds: ['child-1'], authorId: 'user-teacher', authorName: 'Jordan Ellis', type: 'meal', title: 'Lunch', body: 'Mia enjoyed veggie pasta, strawberries, and milk.', value: 'Ate all', createdAt: ago(84), likedBy: [] },
     { id: 'activity-3', centerId: center.id, classroomId: 'room-sunbeams', childIds: ['child-1'], authorId: 'user-teacher-2', authorName: 'Sofia Martinez', type: 'nap', title: 'Rest time', body: 'A peaceful reset after a busy morning.', value: '1h 12m', createdAt: ago(142), likedBy: [] },

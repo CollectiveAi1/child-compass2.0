@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
-import type { ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, EmploymentType, WorkSchedule, StaffPrivateRecord, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, ShopCatalog, TrainingView } from '@compass/shared';
+import type { ActivityPhotoLink, ActivityType, AttendanceStatus, ChildMedical, ChildSubsidy, ComplaintStatus, ComplianceCheckStatus, CorrectiveActionStatus, DocumentCategory, DrillType, FileAudience, FileStorageInfo, EnrollmentChild, EnrollmentGuardian, InspectionStatus, InspectionType, MealType, Message, StaffCredential, EmploymentType, WorkSchedule, StaffPrivateRecord, TuitionRates, ViolationSeverity, ViolationStatus, PlanId, SubscriptionView, AdvancedReportId, ReportTable, ShopCatalog, TrainingView } from '@compass/shared';
 import { API_BASE, ApiFailure, api, getDashboard, getShopCatalog, getStorageKind } from '../lib/api';
 import { uploadCenterFile, type FileDetails } from '../lib/files';
 import { useSession } from '../lib/session';
@@ -85,7 +85,23 @@ function useCompassMutation<TVariables>(path: (value: TVariables) => string, met
 }
 
 export const useAttendance = () => useCompassMutation<{ childId: string; status: AttendanceStatus; signature?: string }>(v => `/attendance/${v.childId}`, 'PATCH', v => ({ status: v.status, signature: v.signature }));
-export const useActivity = () => useCompassMutation<{ childIds: string[]; type: ActivityType; title: string; body: string; value?: string; mediaUrl?: string }>(() => '/activities', 'POST', v => v);
+export const useActivity = () => useCompassMutation<{ childIds: string[]; type: ActivityType; title: string; body: string; value?: string; photoTicket?: string; photoDataUrl?: string }>(() => '/activities', 'POST', v => v);
+export const useDeleteActivity = () => useCompassMutation<{ activityId: string }>(v => `/activities/${v.activityId}`, 'DELETE', () => ({}));
+
+/** A moment's photo link. Bucket links last five minutes, so it is fetched again after four. */
+export function useMomentPhoto(activityId: string, enabled: boolean) {
+  const token = useSession(state => state.token)!;
+  return useQuery({
+    queryKey: ['moment-photo', activityId], enabled,
+    queryFn: () => api<ActivityPhotoLink>(`/activities/${activityId}/photo`, {}, token).then(link => link.url),
+    staleTime: 4 * 60_000, refetchInterval: 4 * 60_000, retry: 1,
+  });
+}
+
+export interface LessonPlanInput { classroomId: string; date: string; theme: string; goal: string; materials: string[]; schedule: { time: string; title: string; detail: string }[] }
+export const useAddLessonPlan = () => useCompassMutation<LessonPlanInput>(() => '/curriculum', 'POST', v => v);
+export const useUpdateLessonPlan = () => useCompassMutation<LessonPlanInput & { planId: string }>(v => `/curriculum/${v.planId}`, 'PATCH', ({ planId: _id, ...rest }) => rest);
+export const useDeleteLessonPlan = () => useCompassMutation<{ planId: string }>(v => `/curriculum/${v.planId}`, 'DELETE', () => ({}));
 export const useMessage = () => useCompassMutation<{ childId: string; body: string }>(() => '/messages', 'POST', v => v);
 export const useLike = () => useCompassMutation<{ activityId: string }>(v => `/activities/${v.activityId}/like`, 'PATCH', () => ({}));
 export const usePayment = () => useCompassMutation<{ invoiceId: string; sourceId: string; idempotencyKey: string; verificationToken?: string }>(v => `/invoices/${v.invoiceId}/pay`, 'POST', v => ({ sourceId: v.sourceId, idempotencyKey: v.idempotencyKey, verificationToken: v.verificationToken }));

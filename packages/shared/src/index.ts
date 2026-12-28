@@ -391,11 +391,35 @@ export interface Activity {
   type: ActivityType;
   title: string;
   body: string;
+  /** Older moments only: the bundled sample photo token. New moments carry photo instead. */
   mediaUrl?: string;
+  /** A real photo a director or teacher attached to a moment. GET /api/activities/:id/photo serves it to those who can see the moment. */
+  photo?: ActivityPhoto;
   value?: string;
   createdAt: string;
   likedBy: string[];
 }
+
+export interface ActivityPhoto {
+  contentType: string;
+  size: number;
+  /** inline: bytes kept with the record (small photos, before file storage). bucket: kept in private file storage. */
+  storage: 'inline' | 'bucket';
+}
+
+/** A moment as the API keeps it. Neither photo field ever reaches the dashboard or a live update. */
+export interface ActivityRecord extends Activity {
+  photoDataUrl?: string;
+  photoPath?: string;
+}
+
+/** GET /api/activities/:id/photo: the photo as a data URL (inline) or a five-minute link (bucket). */
+export interface ActivityPhotoLink {
+  url: string;
+}
+
+/** Photo types a moment can carry. Browsers can show all three in an <img>; SVG is left out on purpose. */
+export const MOMENT_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 
 export interface Message {
   id: string;
@@ -730,6 +754,21 @@ export interface Curriculum {
   goal: string;
   materials: string[];
   schedule: { time: string; title: string; detail: string }[];
+  /** Who last saved the plan, and when (plans a director writes in the app). */
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+/**
+ * The lesson plan a classroom is on: the latest plan dated on or before the
+ * given day, or, with none yet, the soonest upcoming one.
+ */
+export function currentLessonPlan<T extends Pick<Curriculum, 'classroomId' | 'date' | 'updatedAt'>>(plans: T[], classroomId: string, day = new Date().toISOString().slice(0, 10)): T | undefined {
+  const mine = plans.filter(plan => plan.classroomId === classroomId);
+  // Two plans on the same day: the one saved last wins.
+  const past = mine.filter(plan => plan.date <= day).sort((a, b) => b.date.localeCompare(a.date) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  if (past[0]) return past[0];
+  return mine.filter(plan => plan.date > day).sort((a, b) => a.date.localeCompare(b.date))[0];
 }
 
 export interface DashboardData {

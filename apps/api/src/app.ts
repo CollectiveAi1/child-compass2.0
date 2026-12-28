@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import type { Activity, AttendanceStatus, CacfpClaim, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
+import type { ActivityRecord, AttendanceStatus, CacfpClaim, CenterEvent, Child, Classroom, Complaint, ComplianceCheck, CorrectiveAction, Curriculum, EmergencyDrill, EnrollmentApplication, Inspection, Invoice, MealRecord, Message, TimeEntry, User, Violation } from '@compass/shared';
 import { buildAdvancedReport, isAdvancedReport, STANDARD_CHECKLISTS, subscriptionLock, weekMondayOf, withoutPrivate, type TrainingView } from '@compass/shared';
 import { currentAccess, requireFeature, supportContact } from './planAccess';
 import { allow, authenticate, bearerToken, centerScope, roleFromToken, type AuthRequest } from './auth';
@@ -13,12 +13,15 @@ import { canSee, createFileStorage, fileMeta, fileStorageInfo, registerFileRoute
 import { createPaymentsFromEnv, describeCard, PaymentError, type PaymentService } from './square';
 import { createAlertsFromEnv, type AdminAlerts } from './alerts';
 import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
+import { activityMeta, receivePhoto, registerMomentRoutes } from './moments';
 import { asyncRoute, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
 
 /** Sends a live update to everyone signed in to one center. */
 type Broadcast = (event: string, payload: unknown, centerId: string) => void;
 const attendanceSchema = z.object({ status: z.enum(['expected', 'present', 'went_home']), signature: z.string().optional() });
-const activitySchema = z.object({ childIds: z.array(z.string()).min(1), type: z.enum(['moment', 'meal', 'nap', 'learning', 'note', 'incident']), title: z.string().min(1).max(80), body: z.string().min(1).max(600), value: z.string().max(80).optional(), mediaUrl: z.string().optional() });
+const activitySchema = z.object({ childIds: z.array(z.string()).min(1), type: z.enum(['moment', 'meal', 'nap', 'learning', 'note', 'incident']), title: z.string().min(1).max(80), body: z.string().min(1).max(600), value: z.string().max(80).optional(),
+  // A moment's real photo: a ticket from POST /api/activities/photos/uploads, or (before file storage) the photo inline.
+  photoTicket: z.string().max(4000).optional(), photoDataUrl: z.string().max(2_100_000).optional() });
 const messageSchema = z.object({ childId: z.string(), body: z.string().min(1).max(1000) });
 const immunizationSchema = z.object({ name: z.string().min(1).max(60), date: z.string(), status: z.enum(['complete', 'due', 'overdue']) });
 const medicalSchema = z.object({
@@ -79,6 +82,14 @@ const eventSchema = z.object({ title: z.string().min(1).max(120), date: z.string
 // dataUrl length cap keeps uploads under Vercel's serverless body limit (~4.5 MB).
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-08-15.');
 const centerSchema = z.object({ name: z.string().min(1).max(100).optional(), address: z.string().max(160).optional(), phone: z.string().max(30).optional(), license: z.string().max(40).optional(), capacity: z.number().int().min(1).max(500).optional(), autoWeeklyBilling: z.boolean().optional(), cacfpRenewalDate: z.union([isoDate, z.literal('')]).optional() });
+// Lesson plans: one classroom's plan for a day or week, written by its director.
+const lessonPlanSchema = z.object({
+  classroomId: z.string().min(1).max(80), date: isoDate,
+  theme: z.string().trim().min(1, 'Give the plan a theme.').max(100), goal: z.string().trim().max(400),
+  materials: z.array(z.string().trim().min(1).max(80)).max(30),
+  schedule: z.array(z.object({ time: z.string().trim().min(1).max(20), title: z.string().trim().min(1).max(80), detail: z.string().trim().max(400) })).max(24),
+});
+const lessonPlanUpdateSchema = lessonPlanSchema.partial();
 const ratesSchema = z.object({ registrationFee: z.number().int().min(0).max(10_000_000), weeklyTuition: z.number().int().min(0).max(10_000_000), lateFee: z.number().int().min(0).max(10_000_000), miscFee: z.number().int().min(0).max(10_000_000) });
 const classroomCreateSchema = z.object({ name: z.string().min(1).max(60), ageRange: z.string().min(1).max(40), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100), ratioLimit: z.number().int().min(1).max(30), rates: ratesSchema });
 const classroomUpdateSchema = z.object({ name: z.string().min(1).max(60).optional(), ageRange: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), capacity: z.number().int().min(1).max(100).optional(), ratioLimit: z.number().int().min(1).max(30).optional(), rates: ratesSchema.optional() });
@@ -175,7 +186,8 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
   const roomIds = classrooms.map(room => room.id);
   const children = user.role === 'parent' ? data.children.filter(child => childIds.includes(child.id)) : user.role === 'teacher' ? data.children.filter(child => roomIds.includes(child.classroomId)) : data.children;
   const visibleChildIds = children.map(child => child.id);
-  const activities = data.activities.filter(activity => activity.childIds.some(id => visibleChildIds.includes(id)));
+  // A moment goes only to people who can see a tagged child, and never with its photo's bytes or storage path.
+  const activities = data.activities.filter(activity => activity.childIds.some(id => visibleChildIds.includes(id))).map(activityMeta);
   const messages = data.messages.filter(message => user.role === 'admin' || message.senderId === user.id || message.recipientIds.includes(user.id) || visibleChildIds.includes(message.childId));
   const invoices = user.role === 'admin' ? data.invoices : user.role === 'parent' ? data.invoices.filter(invoice => invoice.guardianId === user.id) : [];
   const curriculum = user.role === 'parent' ? [] : data.curriculum.filter(item => user.role === 'admin' || roomIds.includes(item.classroomId));
@@ -381,16 +393,24 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     return res.json(child);
   });
 
-  app.post('/api/activities', authenticate, allow('admin', 'teacher'), (req: AuthRequest, res) => {
+  app.post('/api/activities', authenticate, allow('admin', 'teacher'), asyncRoute<AuthRequest>(async (req, res) => {
     const body = parseBody(activitySchema, req.body, res);
     if (!body) return;
     const children = store().children.filter(child => body.childIds.includes(child.id) && child.centerId === req.user!.centerId);
     if (children.length !== body.childIds.length || (req.user!.role === 'teacher' && children.some(child => !req.user!.classroomIds.includes(child.classroomId)))) return res.status(403).json({ error: 'forbidden', message: 'One or more selected children are outside your classroom.' });
-    const activity: Activity = { id: uid('activity'), centerId: req.user!.centerId, classroomId: children[0]!.classroomId, childIds: body.childIds, authorId: req.user!.id, authorName: req.user!.name, type: body.type, title: body.title, body: body.body, value: body.value, mediaUrl: body.mediaUrl, createdAt: new Date().toISOString(), likedBy: [] };
+    if ((body.photoTicket || body.photoDataUrl) && body.type !== 'moment') return res.status(400).json({ error: 'invalid_request', message: 'Photos go on moments.' });
+    const received = await receivePhoto(req.user!, body, files);
+    if (received && 'error' in received) return res.status(received.status).json({ error: received.error, message: received.message });
+    const activity: ActivityRecord = {
+      id: uid('activity'), centerId: req.user!.centerId, classroomId: children[0]!.classroomId, childIds: body.childIds, authorId: req.user!.id, authorName: req.user!.name,
+      type: body.type, title: body.title, body: body.body, value: body.value, createdAt: new Date().toISOString(), likedBy: [],
+      ...(received ? { photo: received.photo, ...(received.photoPath ? { photoPath: received.photoPath } : {}), ...(received.photoDataUrl ? { photoDataUrl: received.photoDataUrl } : {}) } : {}),
+    };
     store().activities.unshift(activity);
-    broadcast('activity:created', activity);
-    return res.status(201).json(activity);
-  });
+    // Live updates reach every screen at the center, so they carry the id only; each screen reloads what it may see.
+    broadcast('activity:created', { id: activity.id });
+    return res.status(201).json(activityMeta(activity));
+  }));
   app.patch('/api/activities/:activityId/like', authenticate, (req: AuthRequest, res) => {
     const activity = store().activities.find(item => item.id === req.params.activityId && item.centerId === req.user!.centerId);
     const visible = activity && (req.user!.role === 'admin'
@@ -398,8 +418,8 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       || (req.user!.role === 'parent' && activity.childIds.some(id => req.user!.childIds.includes(id))));
     if (!activity || !visible) return res.status(404).json({ error: 'not_found', message: 'Moment not found.' });
     activity.likedBy = activity.likedBy.includes(req.user!.id) ? activity.likedBy.filter(id => id !== req.user!.id) : [...activity.likedBy, req.user!.id];
-    broadcast('activity:updated', activity);
-    return res.json(activity);
+    broadcast('activity:updated', { id: activity.id });
+    return res.json(activityMeta(activity));
   });
 
   app.post('/api/messages', authenticate, (req: AuthRequest, res) => {
@@ -723,6 +743,36 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   });
 
   registerFileRoutes(app, broadcast, files);
+  registerMomentRoutes(app, broadcast, files);
+
+  // Lesson plans (Curriculum): directors write them; teachers see their classrooms' plans.
+  app.post('/api/curriculum', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const body = parseBody(lessonPlanSchema, req.body, res);
+    if (!body) return;
+    if (!store().classrooms.some(room => room.id === body.classroomId)) return res.status(400).json({ error: 'invalid_request', message: 'Pick the classroom this plan is for.' });
+    const plan: Curriculum = { id: uid('curriculum'), centerId: req.user!.centerId, ...body, updatedBy: req.user!.name, updatedAt: new Date().toISOString() };
+    store().curriculum.push(plan);
+    broadcast('data:updated', { type: 'curriculum', id: plan.id });
+    return res.status(201).json(plan);
+  });
+  app.patch('/api/curriculum/:planId', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const plan = store().curriculum.find(item => item.id === req.params.planId && item.centerId === req.user!.centerId);
+    if (!plan) return res.status(404).json({ error: 'not_found', message: 'Lesson plan not found.' });
+    const body = parseBody(lessonPlanUpdateSchema, req.body, res);
+    if (!body) return;
+    if (body.classroomId && !store().classrooms.some(room => room.id === body.classroomId)) return res.status(400).json({ error: 'invalid_request', message: 'Pick the classroom this plan is for.' });
+    Object.assign(plan, body, { updatedBy: req.user!.name, updatedAt: new Date().toISOString() });
+    broadcast('data:updated', { type: 'curriculum', id: plan.id });
+    return res.json(plan);
+  });
+  app.delete('/api/curriculum/:planId', authenticate, allow('admin'), (req: AuthRequest, res) => {
+    const plans = store().curriculum;
+    const index = plans.findIndex(item => item.id === req.params.planId && item.centerId === req.user!.centerId);
+    if (index < 0) return res.status(404).json({ error: 'not_found', message: 'Lesson plan not found.' });
+    const [removed] = plans.splice(index, 1);
+    broadcast('data:updated', { type: 'curriculum', id: removed!.id });
+    return res.json(removed);
+  });
 
   app.post('/api/inspections', authenticate, allow('admin'), (req: AuthRequest, res) => {
     const body = parseBody(inspectionCreateSchema, req.body, res);
