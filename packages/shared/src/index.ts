@@ -2,10 +2,57 @@ export type Role = 'admin' | 'teacher' | 'parent';
 export type AttendanceStatus = 'expected' | 'present' | 'went_home';
 export type ActivityType = 'moment' | 'meal' | 'nap' | 'learning' | 'note' | 'incident';
 
+/**
+ * education: a diploma or degree, which never expires.
+ * credential: a license or certification (CDA, CPR & First Aid), which may expire.
+ * training: a course or training hours, which may expire.
+ * Credentials saved before kinds existed have none and read as credential.
+ */
+export type CredentialKind = 'education' | 'credential' | 'training';
+
+export const CREDENTIAL_KINDS: CredentialKind[] = ['credential', 'training', 'education'];
+
+export const CREDENTIAL_KIND_LABELS: Record<CredentialKind, string> = { credential: 'Credential', training: 'Training', education: 'Diploma or degree' };
+
 export interface StaffCredential {
   name: string;
   issued: string;
+  /** Blank when it never expires (always blank for education). */
   expires: string;
+  kind?: CredentialKind;
+}
+
+export type EmploymentType = 'full_time' | 'part_time';
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export const WEEKDAYS: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+export const WEEKDAY_LABELS: Record<Weekday, string> = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
+
+/** One working day's shift, as 24-hour times like "07:30". */
+export interface ShiftTimes { start: string; end: string }
+
+/** A staff member's regular weekly schedule. Days left out are days off. */
+export type WorkSchedule = Partial<Record<Weekday, ShiftTimes>>;
+
+/** A staff member's own immunization or health screening record. */
+export interface StaffImmunization { name: string; date: string }
+
+/**
+ * A staff member's private employment and health record. Only directors ever
+ * receive it: the API leaves it out of every answer to teachers and parents,
+ * the staff member included, and out of sign-in answers.
+ */
+export interface StaffPrivateRecord {
+  homeAddress?: string;
+  /** Pay in cents, per payBasis. */
+  payRate?: number;
+  payBasis?: 'hour' | 'year';
+  medicalNotes?: string;
+  immunizations?: StaffImmunization[];
+  /** Date of the most recent TB test. */
+  tbTestDate?: string;
 }
 
 export interface User {
@@ -20,7 +67,19 @@ export interface User {
   title?: string;
   phone?: string;
   hiredOn?: string;
+  /** The last day of work, once someone leaves. */
+  endedOn?: string;
+  employment?: EmploymentType;
+  schedule?: WorkSchedule;
   credentials?: StaffCredential[];
+  /** Directors only: see StaffPrivateRecord. */
+  staffPrivate?: StaffPrivateRecord;
+}
+
+/** The user without anything only directors may see. */
+export function withoutPrivate<T extends Pick<User, 'staffPrivate'>>(user: T): Omit<T, 'staffPrivate'> {
+  const { staffPrivate: _private, ...rest } = user;
+  return rest;
 }
 
 /** Which ways in the sign-in page offers, from GET /api/auth/config. */
@@ -395,6 +454,9 @@ export interface EnrollmentGuardian {
   relationship: string;
   phone: string;
   email?: string;
+  /** Where the guardian works, and the employer's phone number. */
+  employer?: string;
+  employerPhone?: string;
   workAddress?: string;
 }
 
@@ -411,6 +473,8 @@ export interface EnrollmentApplication {
   status: EnrollmentStatus;
   notes: string;
   submittedAt: string;
+  /** The child records made when the family was enrolled (families enrolled from Dec 2026 on). */
+  childIds?: string[];
 }
 
 export function primaryGuardian(application: Pick<EnrollmentApplication, 'guardians'>): EnrollmentGuardian {

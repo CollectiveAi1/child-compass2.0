@@ -194,6 +194,13 @@ function checkSharing(user: User, sharing: Sharing): { value: Pick<CenterDocumen
     if (!member) return { error: 'Pick the staff member this file belongs to.' };
     return { value: { audience: 'admins', staffId: member.id, ...(sharing.credential ? { credential: sharing.credential } : {}) } };
   }
+  // The same for a child's own file (a birth certificate, custody papers):
+  // directors only, filed under childId so it shows on that child's profile.
+  if (sharing.audience === 'admins' && sharing.childId && user.role === 'admin') {
+    const child = data.children.find(item => item.id === sharing.childId && item.centerId === user.centerId);
+    if (!child) return { error: 'Pick the child this file belongs to.' };
+    return { value: { audience: 'admins', childId: child.id } };
+  }
   return { value: { audience: sharing.audience } };
 }
 

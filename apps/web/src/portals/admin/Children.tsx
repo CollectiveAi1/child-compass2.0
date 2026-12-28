@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, HandCoins, HeartPulse, KeyRound, Pencil, Phone, Printer, Search, Stethoscope, Syringe, UserPlus } from 'lucide-react';
-import type { Child, ChildMedical, DashboardData, InviteResult } from '@compass/shared';
-import { childAge, formatMoney } from '@compass/shared';
+import { ChevronRight, Download, Eye, EyeOff, FileText, FolderOpen, HandCoins, HeartPulse, KeyRound, Pencil, Phone, Printer, Search, Share2, Stethoscope, Syringe, Trash2, Upload, UserPlus } from 'lucide-react';
+import type { CenterDocument, Child, ChildMedical, DashboardData, InviteResult } from '@compass/shared';
+import { childAge, DOCUMENT_CATEGORIES, formatMoney } from '@compass/shared';
 import { Avatar, Button, Modal } from '../../components/ui';
-import { useAddChild, useUpdateChild } from '../../hooks/useCompass';
+import { FileForm } from '../../components/FileCabinet';
+import { useAddChild, useDeleteDocument, useUpdateChild } from '../../hooks/useCompass';
+import { categoryLabel, downloadCenterFile, isChildRecord } from '../../lib/files';
+import { formatBytes } from '../../lib/reports';
+import { useSession } from '../../lib/session';
 import { printReport } from '../../lib/reports';
 import { fmtDate, fmtTime, roomName, SectionHead, todayIso } from './common';
 import { InviteNotice, InviteParentModal, invitesFrom, ResendInviteButton, useInvitesEnabled } from './invites';
@@ -138,6 +142,43 @@ function EditMedicalModal({ child, onClose }: { child: Child; onClose: () => voi
   </Modal>;
 }
 
+/** The files kept on one child's profile: shared with their family, or directors only. */
+export const childFilesOf = (data: DashboardData, childId: string) => data.documents.filter(document => isChildRecord(document) && document.childId === childId);
+
+// A child's own files: enrollment forms, birth certificate, custody papers,
+// shot records. Directors see every one; a file shared with the family also
+// reaches that child's parents and teachers.
+function ChildFiles({ data, child }: { data: DashboardData; child: Child }) {
+  const token = useSession(state => state.token)!;
+  const remove = useDeleteDocument();
+  const [editing, setEditing] = useState<CenterDocument | 'new' | null>(null);
+  const [error, setError] = useState('');
+  const files = childFilesOf(data, child.id);
+  const download = async (document: CenterDocument) => {
+    setError('');
+    try { await downloadCenterFile(document.id, document.name, token); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Download failed.'); }
+  };
+  const destroy = async (document: CenterDocument) => {
+    if (!window.confirm(`Remove “${document.name}” from ${child.firstName}’s files?`)) return;
+    setError('');
+    try { await remove.mutateAsync({ documentId: document.id }); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not remove the file.'); }
+  };
+  return <div className="medical-card child-files">
+    <header><h3><FolderOpen size={17}/> {child.firstName}’s files</h3><Button className="button-soft button-compact" onClick={() => setEditing('new')}><Upload size={14}/> Upload file</Button></header>
+    {error ? <p className="form-error" role="alert">{error}</p> : null}
+    {files.length ? files.map(document => <div className="document-row" key={document.id}>
+      <span className="doc-icon"><FileText size={16}/></span>
+      <div><b>{document.name}</b><small className={`file-audience ${document.audience === 'admins' ? 'is-private' : ''}`}>{document.audience === 'admins' ? <><EyeOff size={12}/> Directors only</> : <><Eye size={12}/> Family and teachers</>}</small><small>{categoryLabel(document.category)} · {formatBytes(document.size)} · {document.uploadedBy} · {fmtDate(document.uploadedAt.slice(0, 10))}</small>{document.note ? <small className="file-note">{document.note}</small> : null}</div>
+      <div className="row-actions">
+        <Button type="button" className="button-soft button-compact" aria-label={`Download ${document.name}`} onClick={() => void download(document)}><Download size={14}/></Button>
+        <Button type="button" className="button-soft button-compact" aria-label={`Change who can see ${document.name}`} title="Who can see it" onClick={() => setEditing(document)}><Share2 size={14}/></Button>
+        <Button type="button" className="button-ghost button-compact" aria-label={`Delete ${document.name}`} disabled={remove.isPending} onClick={() => void destroy(document)}><Trash2 size={14}/></Button>
+      </div>
+    </div>) : <p className="empty-note">No files on {child.firstName}’s profile yet. Upload enrollment forms, a birth certificate or shot records here.</p>}
+    {editing ? <FileForm data={data} categories={DOCUMENT_CATEGORIES} defaultCategory="enrollment" defaultAudience="admins" childFile={{ childId: child.id }} document={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)}/> : null}
+  </div>;
+}
+
 function printChildRecord(data: DashboardData, child: Child) {
   const medical = child.medical;
   printReport({
@@ -236,6 +277,7 @@ export function ChildrenTab({ data, openAdd, onAddHandled }: { data: DashboardDa
           <h4><Phone size={14}/> Emergency contacts</h4>
           {selected.medical?.emergencyContacts.length ? <div className="contact-list">{selected.medical.emergencyContacts.map(contact => <div key={contact.name + contact.phone}><b>{contact.name}</b><small>{contact.relation}</small><span>{contact.phone}</span></div>)}</div> : <p className="empty-note">No emergency contacts on file.</p>}
         </div>
+        <ChildFiles key={selected.id} data={data} child={selected}/>
       </article> : null}
     </section>
     {adding ? <AddChildModal data={data} onClose={() => setAdding(false)}/> : null}

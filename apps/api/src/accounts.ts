@@ -1,6 +1,7 @@
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
 import { z } from 'zod';
 import type { AuthConfig, Child, InviteResult, PlanOffer, User } from '@compass/shared';
+import { withoutPrivate } from '@compass/shared';
 import { hasPrivateSecret, signUser } from './auth';
 import type { AdminAlerts } from './alerts';
 import { IdentityError, type Identity } from './identity';
@@ -139,7 +140,7 @@ export function registerAccountRoutes(app: Express, ctx: AccountContext) {
     if (ctx.demoLogin) {
       const demoUser = await ctx.data.withCenter(DEMO_CENTER_ID, () => store().users.find(item => item.email.toLowerCase() === email.toLowerCase()))
         .catch(error => { if (error instanceof CenterNotFound) return undefined; throw error; });
-      if (demoUser) return password === DEMO_PASSWORD ? res.json({ token: signUser(demoUser), user: demoUser }) : badLogin(res);
+      if (demoUser) return password === DEMO_PASSWORD ? res.json({ token: signUser(demoUser), user: withoutPrivate(demoUser) }) : badLogin(res);
     }
     if (!realSignIn()) {
       return ctx.demoLogin ? badLogin(res) : res.status(503).json({ error: 'signin_unavailable', message: 'Sign-in is not set up on this server yet.' });
@@ -154,7 +155,7 @@ export function registerAccountRoutes(app: Express, ctx: AccountContext) {
     const user = member && await ctx.data.withCenter(member.centerId, () => store().users.find(item => item.id === member.userId))
       .catch(error => { if (error instanceof CenterNotFound) return undefined; throw error; });
     if (!user) return res.status(403).json({ error: 'no_center', message: 'This account is not linked to a center. Ask your center director to invite you.' });
-    return res.json({ token: signUser(user), user });
+    return res.json({ token: signUser(user), user: withoutPrivate(user) });
   }));
 
   app.post('/api/auth/forgot', limited, asyncRoute(async (req, res) => {
@@ -179,7 +180,7 @@ export function registerAccountRoutes(app: Express, ctx: AccountContext) {
     const user = await ctx.data.withCenter(member.centerId, () => store().users.find(item => item.id === member.userId))
       .catch(error => { if (error instanceof CenterNotFound) return undefined; throw error; });
     if (!user) return res.status(403).json({ error: 'no_center', message: 'This account is not linked to a center. Ask your center director to invite you.' });
-    return res.json({ token: signUser(user), user });
+    return res.json({ token: signUser(user), user: withoutPrivate(user) });
   }));
 
   // A new center: its director gets an invite email to set a password, and
