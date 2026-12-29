@@ -75,7 +75,7 @@ function fakeStripe() {
   };
 }
 
-function setup(options: { fee?: number; platform?: PaymentService; withSquare?: boolean } = {}) {
+function setup(options: { /** basis points */ fee?: number; platform?: PaymentService; withSquare?: boolean } = {}) {
   const stripe = fakeStripe();
   const data = createMemoryCenters();
   const stripeConnect = createStripeConnect({ ...config, feeBasisPoints: options.fee ?? 0 }, stripe.fetchMock as unknown as typeof fetch);
@@ -124,7 +124,8 @@ describe('Add Stripe configuration', () => {
     const director = await login(app, 'admin@compass.demo');
     expect((await request(app).get('/api/dashboard').set(as(director))).body.stripeConnect).toBeUndefined();
     expect((await request(app).post('/api/stripe/connect').set(as(director))).status).toBe(404);
-    expect((await request(app).post('/api/stripe/webhook').send('{}')).status).toBe(404);
+    // No webhook either: the request falls through to the signed-in routes.
+    expect((await request(app).post('/api/stripe/webhook').send('{}')).status).toBe(401);
   });
 
   it('checks Stripe webhook signatures, with a five-minute window', () => {
@@ -227,7 +228,7 @@ describe('Add Stripe', () => {
   });
 
   it('adds the platform fee only when it is set', async () => {
-    const context = setup({ fee: 1 });
+    const context = setup({ fee: 100 });
     const director = await login(context.app, 'admin@compass.demo');
     await addStripe(context, director);
     const parent = await login(context.app, 'parent@compass.demo');
