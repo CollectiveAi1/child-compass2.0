@@ -43,9 +43,12 @@ import { store } from './store';
 //   STRIPE_PUBLISHABLE_KEY       the platform's publishable key (pk_test_… / pk_live_…), same mode. Public. Turns this on.
 //   STRIPE_WEBHOOK_SECRET        optional: the signing secret (whsec_…) of a Connect webhook endpoint at /api/stripe/webhook.
 //   STRIPE_PLATFORM_FEE_PERCENT  optional, default 0 (off): a share of each family payment sent to the platform's account.
+//   STRIPE_ACCOUNT_COUNTRY       optional, default US: the country new center accounts are opened in.
 
 const API = 'https://api.stripe.com';
 const STRIPE_VERSION = '2025-03-31.basil';
+/** Accounts v2 (POST /v2/core/accounts) takes JSON and its own dated version. */
+const STRIPE_V2_VERSION = '2026-12-16.endive';
 const REQUEST_TIMEOUT_MS = 8_000;
 const SIGNATURE_TOLERANCE_S = 300;
 
@@ -59,6 +62,8 @@ export interface StripeConnectConfig {
   webhookSecret?: string;
   /** Platform fee in basis points (100 = 1%); 0 is off. */
   feeBasisPoints: number;
+  /** Two-letter country new center accounts are opened in. */
+  accountCountry?: string;
 }
 
 const keyMode = (key: string): StripeMode | undefined => /^(sk|rk|pk)_test_/.test(key) ? 'test' : /^(sk|rk|pk)_live_/.test(key) ? 'live' : undefined;
@@ -75,7 +80,9 @@ export function readStripeConnectConfig(env: NodeJS.ProcessEnv = process.env): S
   if (webhookSecret && !webhookSecret.startsWith('whsec_')) throw new Error('STRIPE_WEBHOOK_SECRET must be the webhook signing secret (whsec_…).');
   const feePercent = Number(env.STRIPE_PLATFORM_FEE_PERCENT?.trim() || '0');
   if (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 10) throw new Error('STRIPE_PLATFORM_FEE_PERCENT must be a number from 0 to 10.');
-  return { secretKey, publishableKey, mode, webhookSecret, feeBasisPoints: Math.round(feePercent * 100) };
+  const accountCountry = (env.STRIPE_ACCOUNT_COUNTRY?.trim().toUpperCase() || 'US');
+  if (!/^[A-Z]{2}$/.test(accountCountry)) throw new Error('STRIPE_ACCOUNT_COUNTRY must be a two-letter country code such as US.');
+  return { secretKey, publishableKey, mode, webhookSecret, feeBasisPoints: Math.round(feePercent * 100), accountCountry };
 }
 
 // ---- Stripe's API, as far as this feature uses it ----
@@ -137,19 +144,21 @@ export function formEncode(values: Record<string, FormValue>): string {
 interface StripeErrorBody { error?: { type?: string; code?: string; message?: string; param?: string } }
 
 export function createStripeClient(config: StripeConnectConfig, fetchImpl: FetchLike = fetch): StripeClient {
-  async function call<T>(path: string, init: { method?: string; form?: Record<string, FormValue>; account?: string; idempotencyKey?: string } = {}): Promise<T> {
+  async function call<T>(path: string, init: { method?: string; form?: Record<string, FormValue>; json?: unknown; account?: string; idempotencyKey?: string } = {}): Promise<T> {
     let response: globalThis.Response;
     try {
       response = await fetchImpl(`${API}${path}`, {
         method: init.method ?? 'GET',
         headers: {
           Authorization: `Bearer ${config.secretKey}`,
-          'Stripe-Version': STRIPE_VERSION,
+          'Stripe-Version': init.json !== undefined ? STRIPE_V2_VERSION : STRIPE_VERSION,
           ...(init.form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+          ...(init.json !== undefined ? { 'Content-Type': 'application/json' } : {}),
           ...(init.account ? { 'Stripe-Account': init.account } : {}),
           ...(init.idempotencyKey ? { 'Idempotency-Key': init.idempotencyKey } : {}),
         },
         ...(init.form ? { body: formEncode(init.form) } : {}),
+        ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch {
@@ -167,19 +176,25 @@ export function createStripeClient(config: StripeConnectConfig, fetchImpl: Fetch
     return json;
   }
   return {
-    createAccount({ centerId, businessName, idempotencyKey }) {
-      // Stripe handles pricing and risk, and the center gets the full Stripe Dashboard.
-      return call<StripeAccount>('/v1/accounts', {
+    async createAccount({ centerId, businessName, idempotencyKey }) {
+      // Accounts v2: Stripe no longer lets new platforms create accounts with POST /v1/accounts.
+      // Stripe collects its fees from the center and owns losses, and the center gets the
+      // full Stripe Dashboard: the platform pays no Connect fees. The rest of this file
+      // keeps using v1 endpoints, which read v2 accounts in the v1 shape.
+      const name = businessName.slice(0, 100) || undefined;
+      const created = await call<{ id?: string; display_name?: string }>('/v2/core/accounts', {
         method: 'POST', idempotencyKey,
-        form: {
-          'controller[fees][payer]': 'account',
-          'controller[losses][payments]': 'stripe',
-          'controller[requirement_collection]': 'stripe',
-          'controller[stripe_dashboard][type]': 'full',
-          'business_profile[name]': businessName.slice(0, 100) || undefined,
-          'metadata[compass_center_id]': centerId,
+        json: {
+          ...(name ? { display_name: name } : {}),
+          dashboard: 'full',
+          identity: { country: config.accountCountry ?? 'US' },
+          configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+          defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
+          metadata: { compass_center_id: centerId },
         },
       });
+      if (!created.id) throw new StripeConnectError('Stripe did not return the new account.', 'no_account');
+      return { id: created.id, business_profile: { name: created.display_name ?? name ?? null }, metadata: { compass_center_id: centerId } };
     },
     async accountLink(accountId, refreshUrl, returnUrl) {
       const link = await call<{ url?: string }>('/v1/account_links', { method: 'POST', form: { account: accountId, refresh_url: refreshUrl, return_url: returnUrl, type: 'account_onboarding' } });

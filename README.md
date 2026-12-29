@@ -91,7 +91,7 @@ Tokens are encrypted with AES-256-GCM (bound to the center) before they reach th
 
 ### Each center's own Stripe account (Add Stripe)
 
-Centers that would rather take cards through Stripe press **Billing → Stripe → Add Stripe**. This uses Stripe Connect with Stripe handling pricing: Child Care Compass creates the center's own Stripe account (full Stripe Dashboard, what Stripe used to call a Standard account) and sends the director through Stripe's hosted setup pages. The center has its own relationship with Stripe, pays Stripe's card fees out of each payment, and gets its own payouts; the platform pays no Connect fees. Family payments are direct charges on the center's account (`Stripe-Account` header), so tuition never passes through the platform's balance.
+Centers that would rather take cards through Stripe press **Billing → Stripe → Add Stripe**. This uses Stripe Connect with Stripe handling pricing: Child Care Compass creates the center's own Stripe account with Accounts v2 (`POST /v2/core/accounts`: full Stripe Dashboard, Stripe collects its fees and owns losses; new Stripe platforms can no longer create accounts with `POST /v1/accounts`) and sends the director through Stripe's hosted setup pages. The center has its own relationship with Stripe, pays Stripe's card fees out of each payment, and gets its own payouts; the platform pays no Connect fees. Family payments are direct charges on the center's account (`Stripe-Account` header), so tuition never passes through the platform's balance.
 
 Nothing secret is stored per center: the platform key acts on a center's account by its ID, which sits on the center record (directors only). No database change.
 
@@ -109,6 +109,7 @@ A center with both Square and Stripe connected picks **Where families pay** in B
 | `STRIPE_PUBLISHABLE_KEY` | The same account's publishable key, `pk_test_…` / `pk_live_…` (public) |
 | `STRIPE_WEBHOOK_SECRET` | Optional: the webhook endpoint's signing secret, `whsec_…` (secret) |
 | `STRIPE_PLATFORM_FEE_PERCENT` | Optional, default off: a share of each family payment sent to the platform's Stripe account (0 to 10) |
+| `STRIPE_ACCOUNT_COUNTRY` | Optional, default `US`: the country new center accounts are opened in |
 
 4. Test: as a director press Add Stripe and fill Stripe's test setup (Stripe offers test data and a "use test phone number" shortcut), come back to Billing, then pay an invoice from a parent account with `4242 4242 4242 4242`, any future date and any CVC.
 
