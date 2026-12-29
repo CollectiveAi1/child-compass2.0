@@ -156,6 +156,24 @@ export function useConnectSquare() {
 }
 export const useChooseSquareLocation = () => useCompassMutation<{ locationId: string }>(() => '/square/connection/location', 'POST', v => v);
 export const useDisconnectSquare = () => useCompassMutation<void>(() => '/square/connection', 'DELETE', () => ({}));
+// Add Stripe: the server answers with a one-time Stripe setup link and the
+// browser goes there; Stripe brings the director back to /?stripe=return.
+// An account that can already take cards turns straight back on.
+export function useAddStripe() {
+  const token = useSession(state => state.token)!;
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const answer = await api<{ url?: string; connected?: boolean }>('/stripe/connect', { method: 'POST', body: '{}' }, token);
+      if (answer.url) window.location.assign(answer.url);
+      else await client.invalidateQueries({ queryKey: ['dashboard'] });
+      return answer;
+    },
+  });
+}
+export const useRefreshStripe = () => useCompassMutation<void>(() => '/stripe/connection/refresh', 'POST', () => ({}));
+export const useTurnOffStripe = () => useCompassMutation<void>(() => '/stripe/connection', 'DELETE', () => ({}));
+export const useCardProvider = () => useCompassMutation<{ provider: 'square' | 'stripe' }>(() => '/payments/provider', 'PUT', v => v);
 export const useUpdateCenter = () => useCompassMutation<{ name?: string; address?: string; phone?: string; license?: string; capacity?: number; autoWeeklyBilling?: boolean; cacfpRenewalDate?: string }>(() => '/center', 'PATCH', v => v);
 export const useAddClassroom = () => useCompassMutation<{ name: string; ageRange: string; capacity: number; ratioLimit: number; rates: TuitionRates }>(() => '/classrooms', 'POST', v => v);
 export const useUpdateClassroom = () => useCompassMutation<{ classroomId: string; name?: string; ageRange?: string; capacity?: number; ratioLimit?: number; rates?: TuitionRates }>(v => `/classrooms/${v.classroomId}`, 'PATCH', ({ classroomId: _id, ...rest }) => rest);

@@ -89,6 +89,31 @@ Tokens are encrypted with AES-256-GCM (bound to the center) before they reach th
 
 3. Sandbox test: in the Developer Console open the sandbox test account's Square Dashboard (Square's sandbox permission page only works while it is open in the same browser), then press Connect Square as a director, approve, and pay an invoice from a parent account with `4111 1111 1111 1111`.
 
+### Each center's own Stripe account (Add Stripe)
+
+Centers that would rather take cards through Stripe press **Billing → Stripe → Add Stripe**. This uses Stripe Connect with Stripe handling pricing: Child Care Compass creates the center's own Stripe account (full Stripe Dashboard, what Stripe used to call a Standard account) and sends the director through Stripe's hosted setup pages. The center has its own relationship with Stripe, pays Stripe's card fees out of each payment, and gets its own payouts; the platform pays no Connect fees. Family payments are direct charges on the center's account (`Stripe-Account` header), so tuition never passes through the platform's balance.
+
+Nothing secret is stored per center: the platform key acts on a center's account by its ID, which sits on the center record (directors only). No database change.
+
+Card payments start once Stripe lets the account take charges (`charges_enabled`). A parent's payment is a PaymentIntent for the invoice's own amount; Stripe.js takes the card in Stripe's frame (3-D Secure included), and the server marks the invoice paid only after reading the PaymentIntent back from Stripe as succeeded. A second try on the same invoice reuses that PaymentIntent, so it can't charge twice.
+
+A center with both Square and Stripe connected picks **Where families pay** in Billing; until it does, the one connected first is used. If the chosen one stops taking cards, families pay into the other of the center's own accounts. A center with any account of its own is never charged into the platform account.
+
+1. In the Stripe Dashboard (test mode first): **Settings → Connect** — finish the platform profile and branding (name, icon, color: Stripe's setup pages need them).
+2. Optional but recommended: **Developers → Webhooks → Add endpoint** at `https://www.childcarecompass.net/api/stripe/webhook`, listening to **Connected accounts** events `payment_intent.succeeded` and `account.updated`. It marks invoices paid even when a parent closes the page mid-payment.
+3. Set these in Vercel and redeploy:
+
+| Variable | What it is |
+| --- | --- |
+| `STRIPE_SECRET_KEY` | The platform's secret key, `sk_test_…` first, later `sk_live_…` (secret). Turns Add Stripe on together with the next one |
+| `STRIPE_PUBLISHABLE_KEY` | The same account's publishable key, `pk_test_…` / `pk_live_…` (public) |
+| `STRIPE_WEBHOOK_SECRET` | Optional: the webhook endpoint's signing secret, `whsec_…` (secret) |
+| `STRIPE_PLATFORM_FEE_PERCENT` | Optional, default off: a share of each family payment sent to the platform's Stripe account (0 to 10) |
+
+4. Test: as a director press Add Stripe and fill Stripe's test setup (Stripe offers test data and a "use test phone number" shortcut), come back to Billing, then pay an invoice from a parent account with `4242 4242 4242 4242`, any future date and any CVC.
+
+Test-mode and live-mode accounts are separate: switching the keys to live asks every center to add Stripe again.
+
 ### Center subscriptions (Square)
 
 Centers pay a monthly Child Care Compass plan through Square: **Essentials** ($89/month, up to 75 enrolled children) and **Professional** ($149/month, up to 200 children, adds the Financial and CACFP reports). Square is the record of who paid; the app mirrors it.

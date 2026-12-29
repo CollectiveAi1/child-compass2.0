@@ -1231,3 +1231,5 @@ span.moment-thumb{min-height:0}
 .square-location-form select{height:42px;border-radius:12px;border:1px solid #d9e2ee;padding:0 12px;font-size:14px;background:#fff}
 @media(max-width:720px){.square-connect-facts{grid-template-columns:1fr}.square-connect .square-connect-actions .button{flex:1 1 auto;justify-content:center}}
 .square-connect>header .active-pill{flex:none;white-space:nowrap}
+.card-provider-options{display:flex;flex-wrap:wrap;gap:10px}
+.stripe-card-field{min-height:120px}

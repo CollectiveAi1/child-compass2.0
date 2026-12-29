@@ -9,6 +9,8 @@ import { financialReport } from './reportDefs';
 import { fmtShortDate, roomName, SectionHead, StatCard, todayIso } from './common';
 import { SquareConnectPanel } from './SquareConnectPanel';
 import { takeSquareReturn } from '../../lib/squareConnect';
+import { takeStripeReturn } from '../../lib/stripe';
+import { CardProviderChoice, StripeConnectPanel } from './StripeConnectPanel';
 
 const RATE_FIELDS: { key: keyof TuitionRates; label: string }[] = [
   { key: 'registrationFee', label: 'Registration fee' },
@@ -159,6 +161,8 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
   const updateCenter = useUpdateCenter();
   // Where Square's permission page sent the director back to (?square=…), shown once.
   const [squareReturn] = useState(takeSquareReturn);
+  // Where Stripe's setup pages sent the director back to (?stripe=…), read once.
+  const [stripeReturn] = useState(takeStripeReturn);
 
   const unpaid = data.invoices.filter(invoice => invoice.status !== 'paid');
   const overdue = data.invoices.filter(invoice => invoice.status === 'overdue');
@@ -192,6 +196,8 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
     </section>
 
     <SquareConnectPanel data={data} returned={squareReturn}/>
+    <StripeConnectPanel data={data} returned={stripeReturn}/>
+    <CardProviderChoice data={data}/>
 
     <article className="panel table-panel">
       <header>
@@ -249,7 +255,7 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
     </article> : null}
 
     <article className="panel table-panel">
-      <header><div><h2>Family invoices</h2><p className="card-payments-status">{data.payments ? `Families can pay by card through Square${data.payments.environment === 'sandbox' ? ' (test mode: no real money moves)' : ''}.` : data.squareConnect ? 'Card payments are off until you connect Square above, so families see “pay the office”. Record payments here as they come in.' : 'Online card payments aren’t set up yet, so families see “pay the office”. Record payments here as they come in.'}</p></div><span className="muted-count">{data.invoices.length} invoices</span></header>
+      <header><div><h2>Family invoices</h2><p className="card-payments-status">{data.payments ? `Families can pay by card through ${data.payments.provider === 'stripe' ? 'Stripe' : 'Square'}${(data.payments.provider === 'stripe' ? data.payments.mode === 'test' : data.payments.environment === 'sandbox') ? ' (test mode: no real money moves)' : ''}.` : data.squareConnect || data.stripeConnect ? `Card payments are off until you connect ${data.squareConnect && data.stripeConnect ? 'Square or Stripe' : data.stripeConnect ? 'Stripe' : 'Square'} above, so families see “pay the office”. Record payments here as they come in.` : 'Online card payments aren’t set up yet, so families see “pay the office”. Record payments here as they come in.'}</p></div><span className="muted-count">{data.invoices.length} invoices</span></header>
       <div className="table-scroll">
         <table className="data-table">
           <thead><tr><th>Family</th><th>Description</th><th>Due date</th><th>Amount</th><th>Status</th><th>Paid via</th><th>Action</th></tr></thead>
