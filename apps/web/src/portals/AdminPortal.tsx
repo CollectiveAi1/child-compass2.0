@@ -61,8 +61,8 @@ const ACTION_TARGETS: Record<QuickAction, { tab: string; intent?: string }> = {
 export function AdminPortal() {
   const { data, isError, refetch } = useDashboard();
   const clear = useSession(state => state.clear);
-  // Back from Square's permission page (?square=…): open Billing, where Connect Square lives.
-  const [active, setActive] = useState(() => new URLSearchParams(window.location.search).has('square') ? 'billing' : 'dashboard');
+  // Back from Square's permission page (?square=…) or Stripe's setup pages (?stripe=…): open Billing, where both live.
+  const [active, setActive] = useState(() => { const params = new URLSearchParams(window.location.search); return params.has('square') || params.has('stripe') ? 'billing' : 'dashboard'; });
   const [intent, setIntent] = useState<string | null>(null);
   const shopOpen = useShopOpen();
   if (!data) return isError ? <ErrorScreen onRetry={() => void refetch()} onSignOut={clear}/> : <LoadingScreen/>;

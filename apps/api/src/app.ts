@@ -12,6 +12,7 @@ import { createSupabaseIdentity, type Identity } from './identity';
 import { canSee, createFileStorage, fileMeta, fileStorageInfo, registerFileRoutes, storageErrors, type FileStorage } from './files';
 import { createPaymentsFromEnv, describeCard, PaymentError, TOKEN_REJECTED, type PaymentService } from './square';
 import { centerPayments, connectedPaymentsInfo, createSquareConnectFromEnv, markNeedsReconnect, registerSquareConnectPublicRoutes, registerSquareConnectRoutes, type SquareConnectService } from './squareConnect';
+import { cardRouting, createStripeConnectFromEnv, registerStripeConnectRoutes, registerStripePublicRoutes, stripePaymentsInfo, type StripeConnectService } from './stripeConnect';
 import { createAlertsFromEnv, type AdminAlerts } from './alerts';
 import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
 import { activityMeta, receivePhoto, registerMomentRoutes } from './moments';
@@ -176,7 +177,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown, res: express.Response
   return parsed.data;
 }
 
-function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined, payments?: PaymentService, plansAvailable = false, connect?: SquareConnectService) {
+function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStorage | undefined, payments?: PaymentService, plansAvailable = false, connect?: SquareConnectService, stripe?: StripeConnectService) {
   const data = store();
   const childIds = user.role === 'parent' ? user.childIds : [];
   const classrooms = user.role === 'teacher' ? data.classrooms.filter(room => user.classroomIds.includes(room.id)) : user.role === 'parent' ? data.classrooms.filter(room => data.children.some(child => childIds.includes(child.id) && child.classroomId === room.id)) : data.classrooms;
@@ -208,10 +209,13 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
   const attendanceLog = data.attendanceLog.filter(entry => visibleChildIds.includes(entry.childId));
   const timeEntries = isAdmin ? data.timeEntries : user.role === 'teacher' ? data.timeEntries.filter(entry => entry.userId === user.id) : [];
   const lock = subscriptionLock(data.center.subscription);
-  // Square account details are the director's; everyone else sees the center profile only.
-  const { subscription: _subscription, cacfp: _cacfp, squareConnection: _squareConnection, ...centerProfile } = data.center;
-  // A center that linked its own Square account takes cards only into that account, never the server's.
-  const paymentsInfo = connect && data.center.squareConnection ? connectedPaymentsInfo(connect, data.center) : payments?.info;
+  // Square and Stripe account details are the director's; everyone else sees the center profile only.
+  const { subscription: _subscription, cacfp: _cacfp, squareConnection: _squareConnection, stripeConnection: _stripeConnection, cardProvider: _cardProvider, ...centerProfile } = data.center;
+  // A center that linked its own Square or Stripe account takes cards only into its own accounts, never the server's.
+  const routing = cardRouting(data.center, Boolean(connect), stripe);
+  const paymentsInfo = routing.provider === 'stripe' ? stripePaymentsInfo(stripe!, data.center)
+    : routing.provider === 'square' ? connectedPaymentsInfo(connect!, data.center)
+    : routing.ownLink ? undefined : payments?.info;
   const staffCenter = user.role === 'teacher' ? { ...centerProfile, cacfp: publicCacfpSettings(cacfpSettingsOf(data.center)) } : centerProfile;
   return {
     center: isAdmin ? data.center : staffCenter, classrooms, children, activities: [...activities].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -221,6 +225,7 @@ function scopedDashboard(user: NonNullable<AuthRequest['user']>, files: FileStor
     ...(user.role === 'parent' ? {} : { fileStorage: fileStorageInfo(files) }),
     ...(paymentsInfo && user.role !== 'teacher' ? { payments: paymentsInfo } : {}),
     ...(isAdmin && connect ? { squareConnect: connect.info } : {}),
+    ...(isAdmin && stripe ? { stripeConnect: stripe.info } : {}),
     ...(lock ? { lock } : {}),
     ...(isAdmin && plansAvailable ? { plansAvailable: true } : {}),
     access: currentAccess(), support: supportContact(),
@@ -292,6 +297,8 @@ export interface AppOptions {
   payments?: PaymentService;
   /** Each center linking its own Square account. Defaults to SQUARE_APPLICATION_SECRET and COMPASS_SQUARE_TOKEN_KEY; without them, it's off. */
   squareConnect?: SquareConnectService;
+  /** Each center adding its own Stripe account. Defaults to STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY; without them, it's off. */
+  stripeConnect?: StripeConnectService;
   /** Center subscriptions through Square. Defaults to the SQUARE_WEBHOOK_* and SQUARE_PLAN_* variables; without them, centers have no plan. */
   subscriptions?: SubscriptionService;
   /** Alert emails to the people who run Child Care Compass. Defaults to COMPASS_ALERT_EMAILS and the COMPASS_SMTP_* variables; without them, no alerts. */
@@ -320,6 +327,9 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   const connect = 'squareConnect' in options ? options.squareConnect : (() => {
     try { return createSquareConnectFromEnv(); } catch (error) { console.error(error); return undefined; }
   })();
+  const stripe = 'stripeConnect' in options ? options.stripeConnect : (() => {
+    try { return createStripeConnectFromEnv(); } catch (error) { console.error(error); return undefined; }
+  })();
   // Invoices with a card charge in flight, so a double tap can't charge twice.
   const charging = new Set<string>();
   const configuredUrl = options.appUrl ?? process.env.APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
@@ -344,6 +354,8 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   registerSquareRoutes(app, accounts, subscriptions, send);
   // Connect Square's form post and Square's redirect back carry no session header.
   registerSquareConnectPublicRoutes(app, accounts, connect);
+  // Stripe's webhook is signed over the raw body and carries no session header.
+  registerStripePublicRoutes(app, accounts, stripe, send);
   app.use(express.json({ limit: '6mb' }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass', storage: data.kind }));
   registerAccountRoutes(app, accounts);
@@ -353,6 +365,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   app.use('/api', lockedCenterGuard(req => { const token = bearerToken(req); return token ? roleFromToken(token) : undefined; }));
   registerSubscriptionRoutes(app, accounts, subscriptions, (event, payload) => broadcast(event, payload));
   registerSquareConnectRoutes(app, accounts, connect, (event, payload) => broadcast(event, payload));
+  registerStripeConnectRoutes(app, accounts, stripe, Boolean(connect), charging, (event, payload) => broadcast(event, payload));
 
   app.get('/api/auth/me', authenticate, (req: AuthRequest, res) => res.json({ user: withoutPrivate(req.user!) }));
   app.get('/api/dashboard', authenticate, (req: AuthRequest, res) => {
@@ -362,7 +375,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
       const { created } = runWeeklyBilling(req.user!.centerId);
       if (created.length) broadcast('invoice:updated', { generated: created.length });
     }
-    return res.json(scopedDashboard(req.user!, files, payments, Boolean(subscriptions), connect));
+    return res.json(scopedDashboard(req.user!, files, payments, Boolean(subscriptions), connect, stripe));
   });
 
   // Professional's advanced reports, built here so other plans never receive them.
@@ -471,9 +484,11 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     if (charging.has(key)) return res.status(409).json({ error: 'payment_in_progress', message: 'A payment for this invoice is already going through.' });
     charging.add(key);
     try {
-      // A center that linked its own Square account is charged only into it; otherwise the server's account, if it takes family payments.
-      const linked = Boolean(connect && store().center.squareConnection);
-      const own = linked ? await centerPayments(connect!, data.squareTokens) : undefined;
+      // A center that linked its own Square or Stripe account is charged only into its own accounts; otherwise the server's account, if it takes family payments.
+      const routing = cardRouting(store().center, Boolean(connect), stripe);
+      if (routing.provider === 'stripe') return res.status(409).json({ error: 'use_stripe', message: 'This center takes card payments through Stripe now. Please reload and try again.' });
+      const linked = routing.ownLink;
+      const own = routing.provider === 'square' ? await centerPayments(connect!, data.squareTokens) : undefined;
       const service = linked ? own?.payments : payments;
       if (!service) return res.status(503).json({ error: 'payments_unavailable', message: 'Online card payments aren’t set up for this center yet. Please pay the center office directly.' });
       const result = await service.charge({

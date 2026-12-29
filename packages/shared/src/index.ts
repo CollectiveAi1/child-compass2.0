@@ -145,6 +145,51 @@ export interface Center {
    * themselves never leave the server.
    */
   squareConnection?: CenterSquareConnection;
+  /**
+   * The center's own Stripe account, set up by its director from Billing
+   * ("Add Stripe"), that family card payments can go into. Directors only.
+   */
+  stripeConnection?: CenterStripeConnection;
+  /**
+   * Which of the center's own accounts families pay into when both Square and
+   * Stripe are connected. Unset: the one that was connected first.
+   */
+  cardProvider?: CardProvider;
+}
+
+export type CardProvider = 'square' | 'stripe';
+
+// ---- Each center's own Stripe account (family card payments) ----
+
+export interface CenterStripeConnection {
+  /**
+   * onboarding: the account exists, but the director hasn't finished Stripe's setup pages.
+   * pending: setup is sent, but Stripe isn't letting the account take cards yet (it's reviewing, or needs more details).
+   * connected: families can pay by card into this account.
+   * needs_reconnect: Stripe stopped letting Child Care Compass use the account (disconnected in Stripe); card payments through Stripe are off.
+   * off: the director turned Stripe off here. Adding Stripe again reuses the same account.
+   */
+  status: 'onboarding' | 'pending' | 'connected' | 'needs_reconnect' | 'off';
+  /** Stripe's account ID (acct_…). Not a secret: it's useless without the platform's key. */
+  accountId: string;
+  /** test accounts take Stripe's test cards only; live accounts charge real cards. */
+  mode: 'test' | 'live';
+  businessName?: string;
+  /** The account's default currency; charges are made in it. */
+  currency?: string;
+  /** Payouts to the center's bank are on in Stripe. */
+  payoutsEnabled?: boolean;
+  /** Stripe's own reason the account can't take cards yet, for support. */
+  disabledReason?: string;
+  createdAt: string;
+  createdBy: string;
+  /** When the account first started taking cards here. */
+  connectedAt?: string;
+}
+
+/** Directors only: the server lets each center add its own Stripe account. */
+export interface StripeConnectInfo {
+  mode: 'test' | 'live';
 }
 
 // ---- Each center's own Square account (family card payments) ----
@@ -500,8 +545,10 @@ export interface Invoice {
   // Payment # / ID entered when the payment is applied — how state subsidy
   // checks are reconciled against the county's remittance.
   reference?: string;
-  /** Square's receipt for a card payment made in the parent portal. */
+  /** The card processor's receipt for a card payment made in the parent portal. */
   receiptUrl?: string;
+  /** The Stripe payment started for this invoice, so a second try reuses it and can't charge twice. */
+  stripePayment?: { intentId: string; accountId: string };
 }
 
 /**
@@ -516,6 +563,20 @@ export interface PaymentsInfo {
   locationId: string;
   currency: string;
 }
+
+/** Family card payments into a center's own Stripe account. Only public values. */
+export interface StripePaymentsInfo {
+  provider: 'stripe';
+  /** test takes Stripe's test cards only; live charges real cards. */
+  mode: 'test' | 'live';
+  publishableKey: string;
+  /** The center's own account: payments are made directly on it. */
+  accountId: string;
+  currency: string;
+}
+
+/** How families pay invoices by card: through Square or through Stripe. */
+export type FamilyPaymentsInfo = PaymentsInfo | StripePaymentsInfo;
 
 export type EnrollmentStatus = 'inquiry' | 'toured' | 'waitlist' | 'approved' | 'enrolled' | 'declined';
 
@@ -854,10 +915,12 @@ export interface DashboardData {
   cacfpAudit?: CacfpAuditEntry[];
   documents: CenterDocument[];
   fileStorage?: FileStorageInfo;
-  /** Present for directors and families once Square card payments are set up. */
-  payments?: PaymentsInfo;
+  /** Present for directors and families once card payments (Square or Stripe) are set up. */
+  payments?: FamilyPaymentsInfo;
   /** Directors only: present when the server lets this center link its own Square account. */
   squareConnect?: SquareConnectInfo;
+  /** Directors only: present when the server lets this center add its own Stripe account. */
+  stripeConnect?: StripeConnectInfo;
   /** Set while the center's subscription is locked (directors see the dashboard read-only). */
   lock?: 'canceled' | 'paused' | 'past_due';
   /** Directors only: the server sells Child Care Compass plans through Square. */
