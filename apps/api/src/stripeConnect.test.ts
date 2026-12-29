@@ -6,7 +6,7 @@ import { createMemoryCenters } from './persistence';
 import type { ChargeRequest, ChargeResult, PaymentService } from './square';
 import { createSquareConnect } from './squareConnect';
 import { resetDemoStore, store } from './store';
-import { applyIntent, cardRouting, createStripeConnect, readStripeConnectConfig, verifyStripeSignature, type StripeConnectConfig } from './stripeConnect';
+import { applyIntent, cardRouting, createStripeConnect, logSafe, readStripeConnectConfig, verifyStripeSignature, type StripeConnectConfig } from './stripeConnect';
 import { createThinkificShop } from './thinkific';
 
 const config: StripeConnectConfig = { secretKey: 'sk_test_platform', publishableKey: 'pk_test_platform', mode: 'test', webhookSecret: 'whsec_test', feeBasisPoints: 0 };
@@ -21,6 +21,8 @@ function fakeStripe() {
   const intents = new Map<string, FakeIntent>();
   const idempotent = new Map<string, unknown>();
   const revoked = new Set<string>();
+  /** The platform hasn't finished signing up for Connect: Stripe refuses new accounts. */
+  const platform = { connectReady: true };
   const calls: { method: string; path: string; account: string | null; idempotencyKey: string | null; form: URLSearchParams }[] = [];
   let next = 0;
   const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -37,6 +39,7 @@ function fakeStripe() {
     const noAccess = (id: string | null) => id && revoked.has(id) ? json({ error: { type: 'invalid_request_error', code: 'account_invalid', message: 'The provided key does not have access to account' } }, 403) : undefined;
     const path = address.pathname;
     if (path === '/v1/accounts' && method === 'POST') {
+      if (!platform.connectReady) return json({ error: { type: 'invalid_request_error', message: 'You can only create new accounts if you’ve signed up for Connect, which you can do at https://dashboard.stripe.com/connect.' } }, 400);
       next += 1;
       const created: FakeAccount = { id: `acct_center${next}`, charges_enabled: false, payouts_enabled: false, details_submitted: false, default_currency: 'usd', business_profile: { name: form.get('business_profile[name]') ?? undefined }, metadata: { compass_center_id: form.get('metadata[compass_center_id]') ?? '' }, requirements: { disabled_reason: 'requirements.past_due' } };
       accounts.set(created.id, created);
@@ -67,7 +70,7 @@ function fakeStripe() {
     return json({ error: { code: 'not_found' } }, 404);
   });
   return {
-    fetchMock, calls, accounts, intents, revoked,
+    fetchMock, calls, accounts, intents, revoked, platform,
     /** The director finished Stripe's setup and Stripe turned on charges. */
     finishSetup(id: string) { Object.assign(accounts.get(id)!, { charges_enabled: true, payouts_enabled: true, details_submitted: true, business_profile: { name: 'Scotts Learning Center' }, requirements: { disabled_reason: null } }); },
     /** Stripe.js confirmed the card in the family's browser. */
@@ -126,6 +129,10 @@ describe('Add Stripe configuration', () => {
     expect((await request(app).post('/api/stripe/connect').set(as(director))).status).toBe(404);
     // No webhook either: the request falls through to the signed-in routes.
     expect((await request(app).post('/api/stripe/webhook').send('{}')).status).toBe(401);
+  });
+
+  it('blanks out IDs and keys in Stripe’s messages before logging them', () => {
+    expect(logSafe('No such account: acct_1AbC; key sk_test_51xyz and pi_3Q')).toBe('No such account: acct_…; key sk_… and pi_…');
   });
 
   it('checks Stripe webhook signatures, with a five-minute window', () => {
@@ -205,6 +212,20 @@ describe('Add Stripe', () => {
     expect(platform.charge).not.toHaveBeenCalled();
     // The Square route won't charge a Stripe center's invoice into the platform account.
     expect((await request(app).post('/api/invoices/invoice-5/pay').set(as(director)).send({ sourceId: 'cnon:ok', idempotencyKey: 'pay-key-0001' })).status).toBe(409);
+  });
+
+  it('says Stripe turned the setup down (not that it was unreachable) and logs Stripe’s reason', async () => {
+    const context = setup();
+    context.stripe.platform.connectReady = false;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const director = await login(context.app, 'admin@compass.demo');
+    const refused = await request(context.app).post('/api/stripe/connect').set(as(director));
+    expect(refused.status).toBe(502);
+    expect(refused.body.error).toBe('stripe_refused');
+    expect(refused.body.message).toMatch(/turned down/);
+    expect(logged.mock.calls.flat().join(' ')).toMatch(/signed up for Connect/);
+    logged.mockRestore();
+    expect((await request(context.app).get('/api/dashboard').set(as(director))).body.center.stripeConnection).toBeUndefined();
   });
 
   it('only lets directors add Stripe, and checks the payment belongs to the invoice', async () => {

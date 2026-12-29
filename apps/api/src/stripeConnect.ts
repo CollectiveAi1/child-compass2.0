@@ -82,7 +82,14 @@ export function readStripeConnectConfig(env: NodeJS.ProcessEnv = process.env): S
 
 /** Stripe refused or couldn't answer. reconnect: the platform can no longer act on the account. */
 export class StripeConnectError extends Error {
-  constructor(message: string, readonly code: string, readonly reconnect = false) { super(message); }
+  constructor(message: string, readonly code: string, readonly reconnect = false, readonly status = 0) { super(message); }
+  /** Stripe answered, but refused the request itself (not an outage). */
+  get refused() { return this.status >= 400 && this.status < 500 && !this.reconnect; }
+}
+
+/** Stripe's own error text for the logs, with account, payment and key IDs blanked out. */
+export function logSafe(text: string | undefined) {
+  return (text ?? '').replace(/\b(acct|pi|ch|cus|pm|seti|sk|rk|pk)_[A-Za-z0-9_]+/g, '$1_…').replace(/\s+/g, ' ').slice(0, 300);
 }
 
 export interface StripeAccount {
@@ -127,7 +134,7 @@ export function formEncode(values: Record<string, FormValue>): string {
   return params.toString();
 }
 
-interface StripeErrorBody { error?: { type?: string; code?: string; message?: string } }
+interface StripeErrorBody { error?: { type?: string; code?: string; message?: string; param?: string } }
 
 export function createStripeClient(config: StripeConnectConfig, fetchImpl: FetchLike = fetch): StripeClient {
   async function call<T>(path: string, init: { method?: string; form?: Record<string, FormValue>; account?: string; idempotencyKey?: string } = {}): Promise<T> {
@@ -152,10 +159,10 @@ export function createStripeClient(config: StripeConnectConfig, fetchImpl: Fetch
     if (!response.ok) {
       const error = json.error ?? {};
       const code = error.code ?? error.type ?? `http_${response.status}`;
-      // Stripe's messages can name account details, so only the code and status are logged.
-      console.error('Stripe call failed', path.replace(/acct_\w+|pi_\w+/g, '…'), response.status, code);
+      // Stripe's message says what to fix; IDs in it are blanked out before it is logged.
+      console.error('Stripe call failed', path.replace(/acct_\w+|pi_\w+/g, '…'), response.status, code, error.param ?? '', logSafe(error.message));
       const reconnect = response.status === 401 || response.status === 403 || code === 'account_invalid' || error.type === 'permission_error';
-      throw new StripeConnectError('Stripe did not accept the request.', code, reconnect);
+      throw new StripeConnectError('Stripe did not accept the request.', code, reconnect, response.status);
     }
     return json;
   }
@@ -443,6 +450,7 @@ export function registerStripeConnectRoutes(app: Express, accounts: AccountConte
       const url = await service.client.accountLink(link.accountId, `${appUrl}/?stripe=refresh`, `${appUrl}/?stripe=return`);
       return res.json({ url });
     } catch (error) {
+      if (error instanceof StripeConnectError && error.refused) return res.status(502).json({ error: 'stripe_refused', message: 'Stripe turned down setting up an account for your center, so nothing changed. This is a setup problem on Child Care Compass’s side: please contact support.' });
       if (error instanceof StripeConnectError) return res.status(502).json({ error: 'stripe_unreachable', message: 'Stripe couldn’t be reached just now. Please try again in a minute.' });
       throw error;
     }
