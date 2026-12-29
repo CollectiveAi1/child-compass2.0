@@ -6,7 +6,7 @@ import { createMemoryCenters } from './persistence';
 import type { ChargeRequest, ChargeResult, PaymentService } from './square';
 import { createSquareConnect } from './squareConnect';
 import { resetDemoStore, store } from './store';
-import { applyIntent, cardRouting, createStripeConnect, readStripeConnectConfig, verifyStripeSignature, type StripeConnectConfig } from './stripeConnect';
+import { applyIntent, cardRouting, createStripeConnect, logSafe, readStripeConnectConfig, verifyStripeSignature, type StripeConnectConfig } from './stripeConnect';
 import { createThinkificShop } from './thinkific';
 
 const config: StripeConnectConfig = { secretKey: 'sk_test_platform', publishableKey: 'pk_test_platform', mode: 'test', webhookSecret: 'whsec_test', feeBasisPoints: 0 };
@@ -15,32 +15,44 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 interface FakeAccount { id: string; charges_enabled: boolean; payouts_enabled: boolean; details_submitted: boolean; default_currency: string; business_profile: { name?: string }; metadata: Record<string, string>; requirements: { disabled_reason: string | null } }
 interface FakeIntent { id: string; status: string; amount: number; amount_received: number; currency: string; client_secret: string; metadata: Record<string, string>; account: string; application_fee_amount?: number }
 
+/** The JSON body of an Accounts v2 request, as far as these tests read it. */
+interface FakeBody { display_name?: string; dashboard?: string; metadata?: Record<string, string>; [key: string]: unknown }
+
 /** Stripe's test mode, as far as Add Stripe and family payments use it. */
 function fakeStripe() {
   const accounts = new Map<string, FakeAccount>();
   const intents = new Map<string, FakeIntent>();
   const idempotent = new Map<string, unknown>();
   const revoked = new Set<string>();
-  const calls: { method: string; path: string; account: string | null; idempotencyKey: string | null; form: URLSearchParams }[] = [];
+  /** The platform hasn't finished signing up for Connect: Stripe refuses new accounts. */
+  const platform = { connectReady: true };
+  const calls: { method: string; path: string; account: string | null; idempotencyKey: string | null; version: string | null; form: URLSearchParams; body: FakeBody }[] = [];
   let next = 0;
   const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const address = new URL(String(url));
     const headers = new Headers(init?.headers);
     const method = init?.method ?? 'GET';
-    const form = new URLSearchParams(init?.body ? String(init.body) : '');
+    const isJson = headers.get('Content-Type') === 'application/json';
+    const form = new URLSearchParams(init?.body && !isJson ? String(init.body) : '');
+    const body: FakeBody = isJson && init?.body ? JSON.parse(String(init.body)) as FakeBody : {};
     const account = headers.get('Stripe-Account');
     const idempotencyKey = headers.get('Idempotency-Key');
-    calls.push({ method, path: address.pathname, account, idempotencyKey, form });
+    calls.push({ method, path: address.pathname, account, idempotencyKey, version: headers.get('Stripe-Version'), form, body });
     if (headers.get('Authorization') !== `Bearer ${config.secretKey}`) return json({ error: { type: 'invalid_request_error', message: 'Invalid API Key' } }, 401);
     if (idempotencyKey && idempotent.has(idempotencyKey)) return json(idempotent.get(idempotencyKey));
     const remember = (body: unknown) => { if (idempotencyKey) idempotent.set(idempotencyKey, body); return json(body); };
     const noAccess = (id: string | null) => id && revoked.has(id) ? json({ error: { type: 'invalid_request_error', code: 'account_invalid', message: 'The provided key does not have access to account' } }, 403) : undefined;
     const path = address.pathname;
-    if (path === '/v1/accounts' && method === 'POST') {
+    // New platforms can't create accounts with Accounts v1 any more (Stripe's answer on Dec 29, 2026).
+    if (path === '/v1/accounts' && method === 'POST') return json({ error: { type: 'invalid_request_error', message: 'Stripe no longer recommends Accounts v1 for new Connect integrations. Use POST /v2/core/accounts instead.' } }, 400);
+    if (path === '/v2/core/accounts' && method === 'POST') {
+      if (!platform.connectReady) return json({ error: { type: 'invalid_request_error', code: 'connect_profile_not_submitted', message: 'Platform has not completed platform questionnaire and cannot create connected accounts.' } }, 400);
+      if (!String(headers.get('Stripe-Version')).match(/^\d{4}-\d{2}-\d{2}\.\w+$/)) return json({ error: { type: 'invalid_request_error', message: 'Stripe-Version is required' } }, 400);
       next += 1;
-      const created: FakeAccount = { id: `acct_center${next}`, charges_enabled: false, payouts_enabled: false, details_submitted: false, default_currency: 'usd', business_profile: { name: form.get('business_profile[name]') ?? undefined }, metadata: { compass_center_id: form.get('metadata[compass_center_id]') ?? '' }, requirements: { disabled_reason: 'requirements.past_due' } };
+      const created: FakeAccount = { id: `acct_center${next}`, charges_enabled: false, payouts_enabled: false, details_submitted: false, default_currency: 'usd', business_profile: { name: body.display_name }, metadata: { compass_center_id: body.metadata?.compass_center_id ?? '' }, requirements: { disabled_reason: 'requirements.past_due' } };
       accounts.set(created.id, created);
-      return remember(created);
+      // Accounts v2 answers in its own shape; v1 endpoints read the same account in the v1 shape.
+      return remember({ id: created.id, object: 'v2.core.account', display_name: body.display_name, dashboard: body.dashboard, livemode: false });
     }
     const accountMatch = path.match(/^\/v1\/accounts\/(acct_\w+)$/);
     if (accountMatch) return noAccess(accountMatch[1]!) ?? (accounts.has(accountMatch[1]!) ? json(accounts.get(accountMatch[1]!)) : json({ error: { code: 'resource_missing' } }, 404));
@@ -67,7 +79,7 @@ function fakeStripe() {
     return json({ error: { code: 'not_found' } }, 404);
   });
   return {
-    fetchMock, calls, accounts, intents, revoked,
+    fetchMock, calls, accounts, intents, revoked, platform,
     /** The director finished Stripe's setup and Stripe turned on charges. */
     finishSetup(id: string) { Object.assign(accounts.get(id)!, { charges_enabled: true, payouts_enabled: true, details_submitted: true, business_profile: { name: 'Scotts Learning Center' }, requirements: { disabled_reason: null } }); },
     /** Stripe.js confirmed the card in the family's browser. */
@@ -114,7 +126,9 @@ describe('Add Stripe configuration', () => {
     expect(() => readStripeConnectConfig({ STRIPE_SECRET_KEY: 'pk_test_a', STRIPE_PUBLISHABLE_KEY: 'pk_test_b' })).toThrow(/secret key/);
     expect(() => readStripeConnectConfig({ STRIPE_SECRET_KEY: 'sk_test_a', STRIPE_PUBLISHABLE_KEY: 'pk_test_b', STRIPE_WEBHOOK_SECRET: 'nope' })).toThrow(/whsec_/);
     expect(() => readStripeConnectConfig({ STRIPE_SECRET_KEY: 'sk_test_a', STRIPE_PUBLISHABLE_KEY: 'pk_test_b', STRIPE_PLATFORM_FEE_PERCENT: '20' })).toThrow();
-    expect(readStripeConnectConfig({ STRIPE_SECRET_KEY: 'sk_test_a', STRIPE_PUBLISHABLE_KEY: 'pk_test_b' })).toMatchObject({ mode: 'test', feeBasisPoints: 0, webhookSecret: undefined });
+    expect(readStripeConnectConfig({ STRIPE_SECRET_KEY: 'sk_test_a', STRIPE_PUBLISHABLE_KEY: 'pk_test_b' })).toMatchObject({ mode: 'test', feeBasisPoints: 0, webhookSecret: undefined, accountCountry: 'US' });
+    expect(readStripeConnectConfig({ STRIPE_SECRET_KEY: 'sk_test_a', STRIPE_PUBLISHABLE_KEY: 'pk_test_b', STRIPE_ACCOUNT_COUNTRY: 'ca' })?.accountCountry).toBe('CA');
+    expect(() => readStripeConnectConfig({ STRIPE_SECRET_KEY: 'sk_test_a', STRIPE_PUBLISHABLE_KEY: 'pk_test_b', STRIPE_ACCOUNT_COUNTRY: 'Canada' })).toThrow(/two-letter/);
     expect(readStripeConnectConfig({ STRIPE_SECRET_KEY: 'rk_live_a', STRIPE_PUBLISHABLE_KEY: 'pk_live_b', STRIPE_PLATFORM_FEE_PERCENT: '1.5', STRIPE_WEBHOOK_SECRET: 'whsec_x' })).toMatchObject({ mode: 'live', feeBasisPoints: 150, webhookSecret: 'whsec_x' });
   });
 
@@ -126,6 +140,10 @@ describe('Add Stripe configuration', () => {
     expect((await request(app).post('/api/stripe/connect').set(as(director))).status).toBe(404);
     // No webhook either: the request falls through to the signed-in routes.
     expect((await request(app).post('/api/stripe/webhook').send('{}')).status).toBe(401);
+  });
+
+  it('blanks out IDs and keys in Stripe’s messages before logging them', () => {
+    expect(logSafe('No such account: acct_1AbC; key sk_test_51xyz and pi_3Q')).toBe('No such account: acct_…; key sk_… and pi_…');
   });
 
   it('checks Stripe webhook signatures, with a five-minute window', () => {
@@ -151,15 +169,22 @@ describe('Add Stripe', () => {
     const started = await request(app).post('/api/stripe/connect').set(as(director));
     expect(started.status).toBe(200);
     expect(started.body.url).toMatch(/^https:\/\/connect\.stripe\.com\/setup\/s\/acct_center1/);
-    const create = stripe.calls.find(call => call.path === '/v1/accounts')!;
-    // Stripe handles pricing: the center pays Stripe's fees and has the full Stripe Dashboard.
-    expect(Object.fromEntries(create.form)).toMatchObject({ 'controller[fees][payer]': 'account', 'controller[losses][payments]': 'stripe', 'controller[requirement_collection]': 'stripe', 'controller[stripe_dashboard][type]': 'full', 'metadata[compass_center_id]': 'center-1' });
+    expect(stripe.calls.some(call => call.path === '/v1/accounts' && call.method === 'POST')).toBe(false);
+    const create = stripe.calls.find(call => call.path === '/v2/core/accounts')!;
+    // Stripe handles pricing: Stripe collects its fees from the center and owns losses, and the center has the full Stripe Dashboard.
+    expect(create.body).toEqual({
+      display_name: 'Bright Path Learning Center', dashboard: 'full', identity: { country: 'US' },
+      configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+      defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
+      metadata: { compass_center_id: 'center-1' },
+    });
+    expect(create.version).toMatch(/^2026-12-16\./);
     const link = stripe.calls.find(call => call.path === '/v1/account_links')!;
     expect(Object.fromEntries(link.form)).toMatchObject({ account: 'acct_center1', type: 'account_onboarding', return_url: 'https://www.childcarecompass.net/?stripe=return', refresh_url: 'https://www.childcarecompass.net/?stripe=refresh' });
 
     // Setup not finished: no card payments yet, and never into the platform's account.
     const waiting = await request(app).get('/api/dashboard').set(as(director));
-    expect(waiting.body.center.stripeConnection).toMatchObject({ status: 'onboarding', accountId: 'acct_center1', mode: 'test', createdBy: 'Sarah Johnson', disabledReason: 'requirements.past_due' });
+    expect(waiting.body.center.stripeConnection).toMatchObject({ status: 'onboarding', accountId: 'acct_center1', mode: 'test', createdBy: 'Sarah Johnson', businessName: 'Bright Path Learning Center' });
     expect(waiting.body.payments).toBeUndefined();
     // Pressing again goes back to setup with the same account.
     await request(app).post('/api/stripe/connect').set(as(director));
@@ -205,6 +230,20 @@ describe('Add Stripe', () => {
     expect(platform.charge).not.toHaveBeenCalled();
     // The Square route won't charge a Stripe center's invoice into the platform account.
     expect((await request(app).post('/api/invoices/invoice-5/pay').set(as(director)).send({ sourceId: 'cnon:ok', idempotencyKey: 'pay-key-0001' })).status).toBe(409);
+  });
+
+  it('says Stripe turned the setup down (not that it was unreachable) and logs Stripe’s reason', async () => {
+    const context = setup();
+    context.stripe.platform.connectReady = false;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const director = await login(context.app, 'admin@compass.demo');
+    const refused = await request(context.app).post('/api/stripe/connect').set(as(director));
+    expect(refused.status).toBe(502);
+    expect(refused.body.error).toBe('stripe_refused');
+    expect(refused.body.message).toMatch(/turned down/);
+    expect(logged.mock.calls.flat().join(' ')).toMatch(/connect_profile_not_submitted.*platform questionnaire/);
+    logged.mockRestore();
+    expect((await request(context.app).get('/api/dashboard').set(as(director))).body.center.stripeConnection).toBeUndefined();
   });
 
   it('only lets directors add Stripe, and checks the payment belongs to the invoice', async () => {
@@ -291,7 +330,7 @@ describe('Add Stripe', () => {
     const replaced = await request(app).post('/api/stripe/connect').set(as(director));
     expect(replaced.body.url).toContain('acct_center2');
     expect(stripe.accounts.size).toBe(2);
-    const keys = stripe.calls.filter(call => call.path === '/v1/accounts').map(call => call.idempotencyKey);
+    const keys = stripe.calls.filter(call => call.path === '/v2/core/accounts').map(call => call.idempotencyKey);
     expect(keys).toEqual(['compass-account-center-1-test-first', `compass-account-center-1-test-${accountId}`]);
   });
 
