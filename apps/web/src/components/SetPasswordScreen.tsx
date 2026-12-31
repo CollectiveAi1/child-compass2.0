@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import type { AuthLink } from '../lib/authLink';
+import { LegalAgreement, LegalLinks } from './Legal';
 import { Button, Logo } from './ui';
 
 /** Where an invite or password-reset email lands: choose a password, then straight in. */
@@ -30,11 +31,13 @@ export function SetPasswordScreen({ link, onSubmit, onDone }: { link: AuthLink; 
             <label>New password<input type="password" autoComplete="new-password" required minLength={8} value={password} onChange={event => setPassword(event.target.value)}/></label>
             <label>Type it again<input type="password" autoComplete="new-password" required value={confirm} onChange={event => setConfirm(event.target.value)}/></label>
             {state.error ? <div className="form-error" role="alert">{state.error}</div> : null}
+            {link.purpose === 'invite' ? <LegalAgreement action="signing in"/> : null}
             <Button type="submit" className="button-primary login-button" disabled={state.busy}>{state.busy ? 'Saving…' : 'Save and sign in'}<ArrowRight size={18}/></Button>
           </form>
           <p className="login-switch"><button type="button" className="text-link" onClick={onDone}>Back to sign in</button></p>
         </>}
       </div>
+      <LegalLinks/>
     </section>
   </main>;
 }

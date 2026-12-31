@@ -14,7 +14,7 @@ const io = new Server(httpServer, { cors: { origin: true, credentials: true } })
 const { app } = createApp((event, payload, centerId) => io.to(`center:${centerId}`).emit(event, payload));
 const webDist = resolve(dirname(fileURLToPath(import.meta.url)), '../../web/dist');
 if (existsSync(webDist)) {
-  app.use(express.static(webDist));
+  app.use(express.static(webDist, { extensions: ['html'] })); // /terms and /privacy serve their .html pages
   app.get('*', (_req, res) => res.sendFile(resolve(webDist, 'index.html')));
 }
 httpServer.on('request', app);

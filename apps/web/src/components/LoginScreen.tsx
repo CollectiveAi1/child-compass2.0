@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Building2, GraduationCap, Heart, LockKeyhole, Sp
 import type { AuthConfig, PlanId, PlanOffer, Role } from '@compass/shared';
 import { formatMoney } from '@compass/shared';
 import { forgotPassword, openCenter, startSignup } from '../lib/api';
+import { LegalLinks, LegalAgreement } from './Legal';
 import { Button, Logo, spring } from './ui';
 
 const roles = [
@@ -51,6 +52,7 @@ export function LoginScreen({ onLogin, loading, error, config = DEMO_ONLY, navig
       {view === 'plans' && config.plans?.length ? <Plans plans={config.plans} onBack={() => setView('signin')}/> : null}
       {view === 'forgot' ? <ForgotPassword onBack={() => setView('signin')}/> : null}
       {view === 'signup' ? <OpenCenter onBack={() => setView('signin')}/> : null}
+      <LegalLinks/>
     </section>
   </main>;
 }
@@ -119,6 +121,7 @@ function OpenCenter({ onBack }: { onBack: () => void }) {
       <label>Your name<input required autoComplete="name" maxLength={80} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
       <label>Your email<input type="email" autoComplete="email" required maxLength={120} value={form.email} onChange={event => setForm({ ...form, email: event.target.value })}/></label>
       {state.error ? <div className="form-error" role="alert">{state.error}</div> : null}
+      <LegalAgreement action="signing up"/>
       <Button type="submit" className="button-primary login-button" disabled={state.busy}>{state.busy ? 'Setting up…' : 'Create my center'}<ArrowRight size={18}/></Button>
     </form>}
     <p className="login-switch"><button type="button" className="text-link" onClick={onBack}><ArrowLeft size={14}/> Back to sign in</button></p>
@@ -153,6 +156,7 @@ function SignUp({ plans, navigate, onBack }: { plans: PlanOffer[]; navigate: (ur
       <label>Your name<input required autoComplete="name" maxLength={80} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
       <label>Your email<input type="email" autoComplete="email" required maxLength={120} value={form.email} onChange={event => setForm({ ...form, email: event.target.value })}/></label>
       {state.error ? <div className="form-error" role="alert">{state.error}</div> : null}
+      <LegalAgreement action="signing up"/>
       <Button type="submit" className="button-primary login-button" disabled={state.busy}>{state.busy ? 'Opening checkout…' : `Continue to payment · ${formatMoney(chosen.monthlyPrice)}/month`}<ArrowRight size={18}/></Button>
     </form>
     <p className="login-switch"><button type="button" className="text-link" onClick={onBack}><ArrowLeft size={14}/> Back to sign in</button></p>
@@ -165,6 +169,7 @@ function Plans({ plans, onBack }: { plans: PlanOffer[]; onBack: () => void }) {
     <div className="login-plans">{plans.map(plan => <a key={plan.id} className="login-plan" href={plan.checkoutUrl} target="_blank" rel="noreferrer">
       <strong>{plan.name}</strong><span>{formatMoney(plan.monthlyPrice)}/month · up to {plan.childLimit} children</span><small>{plan.features.slice(1, 4).join(' · ')}</small>
     </a>)}</div>
+    <LegalAgreement action="signing up"/>
     <p className="login-switch"><button type="button" className="text-link" onClick={onBack}><ArrowLeft size={14}/> Back to sign in</button></p>
   </div>;
 }
