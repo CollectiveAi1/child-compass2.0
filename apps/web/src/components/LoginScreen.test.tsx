@@ -60,9 +60,9 @@ describe('LoginScreen with real accounts', () => {
     const navigate = vi.fn();
     render(<LoginScreen onLogin={vi.fn()} loading={false} error="" navigate={navigate} config={{ demo: false, password: true, signup: false, subscribe }} />);
     await userEvent.click(screen.getByRole('button', { name: /^sign up$/i }));
-    expect(screen.getByRole('radio', { name: /Essentials/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^Essentials/ })).toBeChecked();
     expect(screen.getByRole('button', { name: /continue to payment · \$99\.00\/month/i })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('radio', { name: /Professional/ }));
+    await userEvent.click(screen.getByRole('radio', { name: /^Professional/ }));
     await userEvent.type(screen.getByLabelText(/center name/i), 'Sunny Days Learning');
     await userEvent.type(screen.getByLabelText(/your name/i), 'Ada Lane');
     await userEvent.type(screen.getByLabelText(/your email/i), 'ada@sunny.test');
