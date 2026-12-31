@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LoginScreen } from './LoginScreen';
@@ -69,6 +69,16 @@ describe('LoginScreen with real accounts', () => {
     await userEvent.click(screen.getByRole('button', { name: /continue to payment · \$179\.00\/month/i }));
     expect(startSignup).toHaveBeenCalledWith({ plan: 'professional', centerName: 'Sunny Days Learning', name: 'Ada Lane', email: 'ada@sunny.test' });
     expect(navigate).toHaveBeenCalledWith('https://square.link/u/pro-checkout');
+  });
+
+  it('links the Terms and Privacy pages from sign-in, and names them on the sign-up form', async () => {
+    render(<LoginScreen onLogin={vi.fn()} loading={false} error="" config={{ demo: false, password: true, signup: false, subscribe }} />);
+    const legal = screen.getByRole('navigation', { name: /legal/i });
+    expect(within(legal).getByRole('link', { name: /terms of service/i })).toHaveAttribute('href', '/terms');
+    expect(within(legal).getByRole('link', { name: /privacy policy/i })).toHaveAttribute('href', '/privacy');
+    await userEvent.click(screen.getByRole('button', { name: /^sign up$/i }));
+    expect(screen.getByText(/by signing up, you agree to the/i)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /terms of service/i })).toHaveLength(2);
   });
 
   it('shows why a sign-up was turned away and stays on the form', async () => {
