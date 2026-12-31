@@ -14,7 +14,7 @@ import { createPaymentsFromEnv, describeCard, PaymentError, TOKEN_REJECTED, type
 import { centerPayments, connectedPaymentsInfo, createSquareConnectFromEnv, markNeedsReconnect, registerSquareConnectPublicRoutes, registerSquareConnectRoutes, type SquareConnectService } from './squareConnect';
 import { cardRouting, createStripeConnectFromEnv, registerStripeConnectRoutes, registerStripePublicRoutes, stripePaymentsInfo, type StripeConnectService } from './stripeConnect';
 import { createAlertsFromEnv, type AdminAlerts } from './alerts';
-import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
+import { createSubscriptionsFromEnv, lockedCenterGuard, overChildLimit, planOffers, registerSignupRoutes, registerSquareRoutes, registerSubscriptionRoutes, type SubscriptionService } from './subscriptionRoutes';
 import { activityMeta, receivePhoto, registerMomentRoutes } from './moments';
 import { registerCacfpRoutes } from './cacfp';
 import { asyncRoute, changeLoginEmail, emailTaken, identityErrors, initials, inviteUser, linkGuardian, registerAccountRoutes, tryInvite, uid, type AccountContext, type InviteOutcome } from './accounts';
@@ -340,6 +340,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
     // so the free sign-up form is off unless COMPASS_OPEN_SIGNUP=1 turns it back on.
     openSignup: options.openSignup ?? (process.env.COMPASS_OPEN_SIGNUP === '1' || (process.env.COMPASS_OPEN_SIGNUP !== '0' && !subscriptions)),
     plans: () => subscriptions ? planOffers(subscriptions).filter(plan => plan.checkoutUrl) : [],
+    subscribePlans: () => subscriptions ? planOffers(subscriptions) : [],
     appUrl: req => (configuredUrl ?? `${req.protocol}://${req.get('host')}`).replace(/\/+$/, ''),
     alerts: 'alerts' in options ? options.alerts : createAlertsFromEnv(),
     alertTimeZone: process.env.COMPASS_ALERT_TIME_ZONE?.trim() || 'America/New_York',
@@ -359,6 +360,7 @@ export function createApp(send: Broadcast = () => undefined, shop: ShopService =
   app.use(express.json({ limit: '6mb' }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Child Care Compass', storage: data.kind }));
   registerAccountRoutes(app, accounts);
+  registerSignupRoutes(app, accounts, subscriptions);
   // Everything after this works on the signed-in user's center only.
   app.use('/api', centerScope, data.middleware);
   // A center whose subscription has lapsed is read-only for its director and closed to everyone else.

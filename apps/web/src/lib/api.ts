@@ -1,4 +1,4 @@
-import type { AuthConfig, DashboardData, Role, ShopCatalog, User } from '@compass/shared';
+import type { AuthConfig, DashboardData, PlanId, Role, ShopCatalog, User } from '@compass/shared';
 
 // Same-origin by default (web + Vercel). Native mobile/desktop shells bake in the
 // deployed API origin at build time via VITE_API_URL.
@@ -28,6 +28,8 @@ export const getAuthConfig = () => api<AuthConfig>('/auth/config').catch((error:
 export const forgotPassword = (email: string) => api<{ message: string }>('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) });
 /** Sets a password from an invite or reset link's access token, and signs in. */
 export const acceptLink = (accessToken: string, password: string) => api<LoginResponse>('/auth/accept', { method: 'POST', body: JSON.stringify({ accessToken, password }) });
+/** Starts a new center's sign-up: answers Square's checkout page for the chosen plan. */
+export const startSignup = (details: { plan: PlanId; centerName: string; name: string; email: string }) => api<{ url: string }>('/auth/subscribe', { method: 'POST', body: JSON.stringify(details) });
 export const openCenter = (centerName: string, name: string, email: string) => api<{ message: string }>('/centers', { method: 'POST', body: JSON.stringify({ centerName, name, email }) });
 export const getDashboard = (token: string) => api<DashboardData>('/dashboard', {}, token);
 export const getShopCatalog = (token: string, refresh = false) => api<ShopCatalog>(`/shop${refresh ? '?refresh=1' : ''}`, {}, token);

@@ -93,6 +93,11 @@ export interface AuthConfig {
   signup: boolean;
   /** Plans a new center can subscribe to, each with its Square checkout link. */
   plans?: PlanOffer[];
+  /**
+   * Plans a new center can sign up for right on the sign-in page: the director
+   * enters the center's details, picks one, and pays on Square's checkout.
+   */
+  subscribe?: PlanOffer[];
 }
 
 /** One invite email sent (or not) as part of adding staff or a parent. */

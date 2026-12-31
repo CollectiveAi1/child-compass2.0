@@ -5,8 +5,8 @@ import type { CenterSubscription, PlanId, PlanOffer, SubscriptionView, User } fr
 import { PLAN_ORDER, PLANS, subscriptionLock } from '@compass/shared';
 import { currentAccess } from './planAccess';
 import { newCenterAlert, sendAlert, testAlert, trySendAlert, unopenedPaymentAlert } from './alerts';
-import { allow, authenticate, type AuthRequest } from './auth';
-import { asyncRoute, initials, uid, type AccountContext } from './accounts';
+import { allow, authenticate, hasPrivateSecret, type AuthRequest } from './auth';
+import { asyncRoute, initials, rateLimit, uid, type AccountContext } from './accounts';
 import { IdentityError } from './identity';
 import { CenterNotFound } from './persistence';
 import { createCenterStore, store, today } from './store';
@@ -162,11 +162,13 @@ export async function syncSubscription(service: SubscriptionService, accounts: A
     return { result: 'linked', centerId };
   }
 
-  // A brand-new center, with the subscriber as its director.
-  const name = directorNameFor(customer);
+  // A brand-new center, with the subscriber as its director, named as they
+  // typed it if they signed up on the sign-in page.
+  const signup = await data.subscriptions.signupFor(email);
+  const name = signup?.directorName ?? directorNameFor(customer);
   const admin: User = { id: uid('user'), centerId, name, email, role: 'admin', avatar: initials(name), classroomIds: [], childIds: [], title: 'Director', hiredOn: today(), credentials: [] };
   const opening: CenterSubscription = { ...first.subscription, openedBySquare: true };
-  const centerName = centerNameFor(customer);
+  const centerName = signup?.centerName ?? centerNameFor(customer);
   const created = await data.createCenter(createCenterStore({ id: centerId, name: centerName, address: '', phone: '', license: '', capacity: 0, autoWeeklyBilling: false, subscription: opening }, admin));
   let after: CenterSubscription | undefined;
   try {
@@ -249,6 +251,42 @@ export function registerSquareRoutes(app: Express, accounts: AccountContext, ser
 }
 
 const planSchema = z.object({ plan: z.enum(['essentials', 'professional']) });
+const signupSchema = z.object({
+  plan: z.enum(['essentials', 'professional'], { message: 'Choose Essentials or Professional.' }),
+  centerName: z.string().trim().min(2, 'Enter your center’s name.').max(100),
+  name: z.string().trim().min(1, 'Enter your name.').max(80),
+  email: z.string().trim().email('Enter a valid email address.').max(120),
+});
+
+/**
+ * Sign-up from the sign-in page: a new director enters the center's name,
+ * their own name and email, picks a plan, and is sent to Square's checkout.
+ * Nothing opens here. The center opens when Square confirms the payment (the
+ * webhook above), named as the director typed it, and the director is emailed
+ * a link to set a password. Needs no session.
+ */
+export function registerSignupRoutes(app: Express, accounts: AccountContext, service: SubscriptionService | undefined) {
+  const limited = rateLimit(5, 60_000);
+  app.post('/api/auth/subscribe', limited, asyncRoute(async (req: Request, res: Response) => {
+    if (!service || !accounts.identity || !hasPrivateSecret()) {
+      return res.status(503).json({ error: 'signup_unavailable', message: 'Signing up online isn’t open yet. Please check back soon.' });
+    }
+    const parsed = signupSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'validation_error', message: parsed.error.issues[0]?.message ?? 'Please check the form and try again.' });
+    const { plan: planId, centerName, name, email } = parsed.data;
+    // Someone who already signs in to a center would pay for a center they can't open.
+    const existing = await accounts.identity.findByEmail(email);
+    if (existing && await accounts.data.member(existing.id)) {
+      return res.status(409).json({ error: 'email_exists', message: 'That email already has a Child Care Compass account. Sign in instead, or sign up with another email.' });
+    }
+    const plan = PLANS[planId];
+    await accounts.data.subscriptions.putSignup(email, { centerName, directorName: name });
+    try {
+      const url = await service.client.checkoutLink(service.config.planVariation[planId], plan, email, uid('signup').slice(0, 45), `${accounts.appUrl(req)}/?subscribed=1`);
+      return res.json({ url });
+    } catch (error) { return subscriptionErrors(error, res); }
+  }));
+}
 const cardSchema = z.object({ sourceId: z.string().min(1).max(512), idempotencyKey: z.string().min(8).max(45), verificationToken: z.string().max(2048).optional() });
 
 function subscriptionErrors(error: unknown, res: Response) {
