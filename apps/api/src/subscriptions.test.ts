@@ -75,8 +75,8 @@ function fakeSquare() {
       sub(subscription.id).card_id = card.id;
       return card;
     },
-    async checkoutLink(variationId, _plan, email) {
-      calls.push(`checkout ${variationId} ${email}`);
+    async checkoutLink(variationId, _plan, email, _idempotencyKey, redirectUrl) {
+      calls.push(`checkout ${variationId} ${email}${redirectUrl ? ` then ${redirectUrl}` : ''}`);
       return `https://sandbox.square.link/u/${variationId}`;
     },
   };
@@ -219,13 +219,13 @@ describe('Square HTTP client', () => {
   it('sends a subscription checkout with the plan variation and the director’s email', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ payment_link: { url: 'https://sandbox.square.link/u/x' } }), { status: 200 }));
     const client = createSquareSubscriptionsClient({ accessToken: 'tok', environment: 'sandbox', locationId: 'LOC1' }, fetchMock as unknown as typeof fetch);
-    expect(await client.checkoutLink('VAR_PRO', { name: 'Professional', monthlyPrice: 14900 }, 'rae@oak.test', 'idem-123456')).toBe('https://sandbox.square.link/u/x');
+    expect(await client.checkoutLink('VAR_PRO', { name: 'Professional', monthlyPrice: 14900 }, 'rae@oak.test', 'idem-123456', 'https://compass.test/?subscribed=1')).toBe('https://sandbox.square.link/u/x');
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://connect.squareupsandbox.com/v2/online-checkout/payment-links');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
     expect(JSON.parse(init.body as string)).toMatchObject({
       quick_pay: { price_money: { amount: 14900, currency: 'USD' }, location_id: 'LOC1' },
-      checkout_options: { subscription_plan_id: 'VAR_PRO' }, pre_populated_data: { buyer_email: 'rae@oak.test' },
+      checkout_options: { subscription_plan_id: 'VAR_PRO', redirect_url: 'https://compass.test/?subscribed=1' }, pre_populated_data: { buyer_email: 'rae@oak.test' },
     });
   });
 
@@ -449,6 +449,62 @@ describe('center subscriptions', () => {
     const config = await request(app).get('/api/auth/config');
     expect(config.body.signup).toBe(false);
     expect(config.body.plans).toEqual([expect.objectContaining({ id: 'essentials', monthlyPrice: 9900, childLimit: 75, checkoutUrl: 'https://square.link/u/essentials' })]);
+    expect(config.body.subscribe).toEqual([
+      expect.objectContaining({ id: 'essentials', monthlyPrice: 9900, childLimit: 75 }),
+      expect.objectContaining({ id: 'professional', monthlyPrice: 17900, childLimit: 200 }),
+    ]);
+  });
+
+  it('signs up a new center from the sign-in page and opens it, named as typed, only once Square says it paid', async () => {
+    const ctx = setup();
+    const signup = await request(ctx.app).post('/api/auth/subscribe').send({ plan: 'professional', centerName: '  Sunny Days Learning ', name: 'Ada Lane', email: 'ada@sunny.test' });
+    expect(signup.status).toBe(200);
+    expect(signup.body).toEqual({ url: 'https://sandbox.square.link/u/VAR_PRO' });
+    expect(ctx.square.calls).toContain('checkout VAR_PRO ada@sunny.test then https://compass.test/?subscribed=1');
+    // Nothing opens and no email goes out before the payment.
+    expect(ctx.sent).toHaveLength(0);
+
+    // Square's checkout collected other names; the center keeps the ones typed on the sign-in page.
+    const { subscription, invoice } = ctx.square.subscribe({ email: 'Ada@Sunny.test', variation: 'VAR_PRO', invoice: 'PAYMENT_PENDING', company: 'Lane Holdings LLC' });
+    expect((await deliver(ctx, subscriptionEvent(subscription))).body).toMatchObject({ result: 'waiting_for_payment' });
+    expect(ctx.sent).toHaveLength(0);
+    invoice.status = 'PAID';
+    const opened = await deliver(ctx, event('invoice.payment_made', { invoice: { id: invoice.id, subscription_id: subscription.id } }));
+    expect(opened.body).toMatchObject({ result: 'opened' });
+    expect(ctx.sent.filter(item => item.kind === 'invite')).toEqual([{ kind: 'invite', email: 'Ada@Sunny.test', redirectTo: 'https://compass.test/' }]);
+
+    const session = await signInDirector(ctx, 'Ada@Sunny.test');
+    expect(session.user).toMatchObject({ role: 'admin', centerId: opened.body.centerId });
+    const dashboard = await request(ctx.app).get('/api/dashboard').set(auth(session.token));
+    expect(dashboard.body.center.name).toBe('Sunny Days Learning');
+    const view = await request(ctx.app).get('/api/subscription').set(auth(session.token));
+    expect(view.body.subscription).toMatchObject({ plan: 'professional', status: 'active' });
+    const director = await ctx.data.withCenter(opened.body.centerId, () => store().users.find(user => user.role === 'admin'));
+    expect(director?.name).toBe('Ada Lane');
+  });
+
+  it('turns away a sign-up whose email already signs in, before any checkout', async () => {
+    const ctx = setup();
+    await request(ctx.app).post('/api/centers').send({ centerName: 'Oak', name: 'Rae', email: 'rae@oak.test' });
+    await signInDirector(ctx, 'rae@oak.test');
+    const taken = await request(ctx.app).post('/api/auth/subscribe').send({ plan: 'essentials', centerName: 'Second Oak', name: 'Rae', email: 'RAE@oak.test' });
+    expect(taken.status).toBe(409);
+    expect(taken.body.message).toMatch(/already has a Child Care Compass account/);
+    expect(ctx.square.calls.filter(call => call.startsWith('checkout'))).toHaveLength(0);
+  });
+
+  it('checks the sign-up form, and says plainly when signing up online isn’t open', async () => {
+    const ctx = setup();
+    const bad = await request(ctx.app).post('/api/auth/subscribe').send({ plan: 'gold', centerName: 'Oak', name: 'Rae', email: 'rae@oak.test' });
+    expect(bad.status).toBe(400);
+    expect((await request(ctx.app).post('/api/auth/subscribe').send({ plan: 'essentials', centerName: 'Oak', name: 'Rae', email: 'not-an-email' })).body.message).toMatch(/valid email/);
+    expect(ctx.square.calls.filter(call => call.startsWith('checkout'))).toHaveLength(0);
+
+    const auth = fakeIdentity();
+    const { app } = createApp(undefined, shop, { data: createMemoryCenters(), identity: auth.identity, demoLogin: false, openSignup: false, appUrl: 'https://compass.test', subscriptions: undefined });
+    const closed = await request(app).post('/api/auth/subscribe').send({ plan: 'essentials', centerName: 'Oak', name: 'Rae', email: 'rae@oak.test' });
+    expect(closed.status).toBe(503);
+    expect((await request(app).get('/api/auth/config')).body.subscribe).toBeUndefined();
   });
 
   it('says plainly when subscriptions aren’t set up', async () => {

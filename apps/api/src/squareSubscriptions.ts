@@ -153,7 +153,8 @@ export interface SquareSubscriptionsClient {
   /** Saves a card from the Web Payments SDK on the customer and bills the subscription to it. */
   replaceCard(subscription: SquareSubscription, sourceId: string, idempotencyKey: string, verificationToken?: string): Promise<SquareCard>;
   /** A Square-hosted checkout page for a plan, with the director's email filled in. */
-  checkoutLink(variationId: string, plan: { name: string; monthlyPrice: number }, email: string, idempotencyKey: string): Promise<string>;
+  /** A Square checkout page for one plan, with the email filled in; redirectUrl is where Square sends the buyer after paying. */
+  checkoutLink(variationId: string, plan: { name: string; monthlyPrice: number }, email: string, idempotencyKey: string, redirectUrl?: string): Promise<string>;
 }
 
 const apiBase = (environment: SquareEnvironment) => environment === 'production' ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com';
@@ -238,13 +239,13 @@ export function createSquareSubscriptionsClient(config: Pick<SubscriptionConfig,
       await call(`/v2/subscriptions/${enc(subscription.id)}`, { method: 'PUT', body: { subscription: { card_id: card.id } } });
       return card;
     },
-    async checkoutLink(variationId, plan, email, idempotencyKey) {
+    async checkoutLink(variationId, plan, email, idempotencyKey, redirectUrl) {
       const body = await call<{ payment_link?: { url?: string } }>('/v2/online-checkout/payment-links', {
         method: 'POST',
         body: {
           idempotency_key: idempotencyKey,
           quick_pay: { name: `Child Care Compass ${plan.name}`, price_money: { amount: plan.monthlyPrice, currency: 'USD' }, location_id: config.locationId },
-          checkout_options: { subscription_plan_id: variationId },
+          checkout_options: { subscription_plan_id: variationId, ...(redirectUrl ? { redirect_url: redirectUrl } : {}) },
           pre_populated_data: { buyer_email: email },
         },
       });

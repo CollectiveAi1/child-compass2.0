@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, Building2, GraduationCap, Heart, LockKeyhole, Sparkles } from 'lucide-react';
-import type { AuthConfig, PlanOffer, Role } from '@compass/shared';
+import type { AuthConfig, PlanId, PlanOffer, Role } from '@compass/shared';
 import { formatMoney } from '@compass/shared';
-import { forgotPassword, openCenter } from '../lib/api';
+import { forgotPassword, openCenter, startSignup } from '../lib/api';
 import { Button, Logo, spring } from './ui';
 
 const roles = [
@@ -13,12 +13,27 @@ const roles = [
 ];
 
 const DEMO_ONLY: AuthConfig = { demo: true, password: false, signup: false };
-type View = 'demo' | 'signin' | 'forgot' | 'signup' | 'plans';
+type View = 'demo' | 'signin' | 'forgot' | 'signup' | 'subscribe' | 'plans';
+
+/** Square sends a director back here with ?subscribed=1 after paying for a new center. */
+const backFromCheckout = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('subscribed') === '1';
+
+/** Where the Sign up button leads: the free form, the in-page sign-up with Square's checkout, or the plans' own checkout links. */
+function signupView(config: AuthConfig): View | undefined {
+  if (config.signup) return 'signup';
+  if (config.subscribe?.length) return 'subscribe';
+  if (config.plans?.length) return 'plans';
+  return undefined;
+}
 
 const failure = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 
-export function LoginScreen({ onLogin, loading, error, config = DEMO_ONLY }: { onLogin: (email: string, password: string) => Promise<void>; loading: boolean; error: string; config?: AuthConfig }) {
+const toCheckout = (url: string) => window.location.assign(url);
+
+export function LoginScreen({ onLogin, loading, error, config = DEMO_ONLY, navigate = toCheckout }: { onLogin: (email: string, password: string) => Promise<void>; loading: boolean; error: string; config?: AuthConfig; navigate?: (url: string) => void }) {
   const [view, setView] = useState<View>(config.password ? 'signin' : 'demo');
+  const [paid] = useState(backFromCheckout);
+  const signup = config.password ? signupView(config) : undefined;
   // Real accounts come first whenever they are on; the demo stays one click away.
   return <main className="login-page">
     <div className="login-doodle doodle-one">✦</div><div className="login-doodle doodle-two">⌁</div><div className="login-doodle doodle-three">♡</div>
@@ -31,7 +46,8 @@ export function LoginScreen({ onLogin, loading, error, config = DEMO_ONLY }: { o
     <section className="login-panel">
       {!config.demo && !config.password ? <div className="login-form-card"><p className="eyebrow">Almost ready</p><h2>Sign-in is being set up</h2><p className="muted">Your center’s accounts aren’t switched on yet. Please check back soon.</p></div> : null}
       {view === 'demo' && config.demo ? <DemoPicker onLogin={onLogin} loading={loading} error={error} onSignIn={config.password ? () => setView('signin') : undefined}/> : null}
-      {view === 'signin' ? <PasswordSignIn onLogin={onLogin} loading={loading} error={error} onForgot={() => setView('forgot')} onSignup={config.signup ? () => setView('signup') : undefined} onPlans={config.plans?.length ? () => setView('plans') : undefined} onDemo={config.demo ? () => setView('demo') : undefined}/> : null}
+      {view === 'signin' ? <PasswordSignIn onLogin={onLogin} loading={loading} error={error} paid={paid} onForgot={() => setView('forgot')} onSignup={signup ? () => setView(signup) : undefined} onDemo={config.demo ? () => setView('demo') : undefined}/> : null}
+      {view === 'subscribe' && config.subscribe?.length ? <SignUp plans={config.subscribe} navigate={navigate} onBack={() => setView('signin')}/> : null}
       {view === 'plans' && config.plans?.length ? <Plans plans={config.plans} onBack={() => setView('signin')}/> : null}
       {view === 'forgot' ? <ForgotPassword onBack={() => setView('signin')}/> : null}
       {view === 'signup' ? <OpenCenter onBack={() => setView('signin')}/> : null}
@@ -55,11 +71,12 @@ function DemoPicker({ onLogin, loading, error, onSignIn }: { onLogin: (email: st
   </div>;
 }
 
-function PasswordSignIn({ onLogin, loading, error, onForgot, onSignup, onPlans, onDemo }: { onLogin: (email: string, password: string) => Promise<void>; loading: boolean; error: string; onForgot: () => void; onSignup?: () => void; onPlans?: () => void; onDemo?: () => void }) {
+function PasswordSignIn({ onLogin, loading, error, paid, onForgot, onSignup, onDemo }: { onLogin: (email: string, password: string) => Promise<void>; loading: boolean; error: string; paid?: boolean; onForgot: () => void; onSignup?: () => void; onDemo?: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const submit = (event: FormEvent) => { event.preventDefault(); void onLogin(email.trim(), password); };
   return <div className="login-form-card"><p className="eyebrow">Welcome back</p><h2>Sign in</h2><p className="muted">Use the email your center invited you with.</p>
+    {paid ? <div className="form-success" role="status">Thank you! Once Square confirms your payment, we’ll email you a link to set your password and open your center. It can take a minute or two to arrive.</div> : null}
     <form className="stacked-form login-fields" onSubmit={submit}>
       <label>Email<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)}/></label>
       <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>
@@ -67,8 +84,7 @@ function PasswordSignIn({ onLogin, loading, error, onForgot, onSignup, onPlans, 
       <Button type="submit" className="button-primary login-button" disabled={loading}>{loading ? 'Signing in…' : 'Sign in'}<ArrowRight size={18}/></Button>
     </form>
     <p className="login-switch"><button type="button" className="text-link" onClick={onForgot}>Forgot your password?</button></p>
-    {onSignup ? <p className="login-switch">New to Child Care Compass? <button type="button" className="text-link" onClick={onSignup}>Set up your center</button></p> : null}
-    {onPlans && !onSignup ? <p className="login-switch">New to Child Care Compass? <button type="button" className="text-link" onClick={onPlans}>See plans and subscribe</button></p> : null}
+    {onSignup ? <div className="login-signup"><span>New to Child Care Compass?</span><Button type="button" className="button-soft login-button" onClick={onSignup}>Sign up</Button></div> : null}
     {onDemo ? <p className="login-switch"><button type="button" className="text-link" onClick={onDemo}>Try the demo</button></p> : null}
   </div>;
 }
@@ -105,6 +121,40 @@ function OpenCenter({ onBack }: { onBack: () => void }) {
       {state.error ? <div className="form-error" role="alert">{state.error}</div> : null}
       <Button type="submit" className="button-primary login-button" disabled={state.busy}>{state.busy ? 'Setting up…' : 'Create my center'}<ArrowRight size={18}/></Button>
     </form>}
+    <p className="login-switch"><button type="button" className="text-link" onClick={onBack}><ArrowLeft size={14}/> Back to sign in</button></p>
+  </div>;
+}
+
+/**
+ * A new center signs up here: picks a plan, gives the center's name and the
+ * director's name and email, then pays on Square's checkout. The center opens
+ * once the payment goes through, and its login is emailed.
+ */
+function SignUp({ plans, navigate, onBack }: { plans: PlanOffer[]; navigate: (url: string) => void; onBack: () => void }) {
+  const [form, setForm] = useState<{ plan: PlanId; centerName: string; name: string; email: string }>({ plan: plans[0]!.id, centerName: '', name: '', email: '' });
+  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const chosen = plans.find(plan => plan.id === form.plan) ?? plans[0]!;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); setState({ busy: true });
+    try {
+      const { url } = await startSignup({ plan: form.plan, centerName: form.centerName.trim(), name: form.name.trim(), email: form.email.trim() });
+      navigate(url);
+    } catch (error) { setState({ busy: false, error: failure(error) }); }
+  };
+  return <div className="login-form-card"><p className="eyebrow">Get started</p><h2>Sign up your center</h2><p className="muted">Pick a plan and tell us about your center. You’ll pay on Square’s secure checkout, then we email you a link to set your password and sign in.</p>
+    <form className="stacked-form login-fields" onSubmit={submit}>
+      <fieldset className="login-plans signup-plans"><legend className="sr-only">Plan</legend>
+        {plans.map(plan => <label key={plan.id} className={`login-plan ${form.plan === plan.id ? 'selected' : ''}`}>
+          <input type="radio" name="plan" value={plan.id} checked={form.plan === plan.id} onChange={() => setForm({ ...form, plan: plan.id })}/>
+          <strong>{plan.name}</strong><span>{formatMoney(plan.monthlyPrice)}/month · up to {plan.childLimit} children</span><small>{plan.features.slice(1, 4).join(' · ')}</small>
+        </label>)}
+      </fieldset>
+      <label>Center name<input required minLength={2} maxLength={100} autoComplete="organization" value={form.centerName} onChange={event => setForm({ ...form, centerName: event.target.value })}/></label>
+      <label>Your name<input required autoComplete="name" maxLength={80} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
+      <label>Your email<input type="email" autoComplete="email" required maxLength={120} value={form.email} onChange={event => setForm({ ...form, email: event.target.value })}/></label>
+      {state.error ? <div className="form-error" role="alert">{state.error}</div> : null}
+      <Button type="submit" className="button-primary login-button" disabled={state.busy}>{state.busy ? 'Opening checkout…' : `Continue to payment · ${formatMoney(chosen.monthlyPrice)}/month`}<ArrowRight size={18}/></Button>
+    </form>
     <p className="login-switch"><button type="button" className="text-link" onClick={onBack}><ArrowLeft size={14}/> Back to sign in</button></p>
   </div>;
 }

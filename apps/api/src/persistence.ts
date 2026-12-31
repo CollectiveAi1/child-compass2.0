@@ -19,6 +19,9 @@ export interface CommitResult { revision: number; previous: number; applied: boo
 /** A Supabase Auth user's link to the center and app user they sign in as. */
 export interface Member { authUserId: string; centerId: string; userId: string }
 
+/** A sign-up from the sign-in page, waiting for its Square payment. */
+export interface PendingSignup { centerName: string; directorName: string }
+
 export interface StorageBackend {
   /** A center's rows written after `since` (deletions included once since > 0) and its latest revision; revision 0 means no such center. */
   sync(centerId: string, since: number): Promise<SyncResult>;
@@ -35,6 +38,10 @@ export interface StorageBackend {
   putCheckout(email: string, centerId: string): Promise<void>;
   /** The center a director at this email asked to subscribe, if they asked in the last 30 days. */
   checkoutCenter(email: string): Promise<string | undefined>;
+  /** Remembers what a new director typed on the sign-in page before going to Square's checkout. */
+  putSignup(email: string, signup: PendingSignup): Promise<void>;
+  /** What a director at this email typed when signing up, if they did in the last 30 days. */
+  signupFor(email: string): Promise<PendingSignup | undefined>;
   /** A center's Square OAuth tokens (encrypted by the API before they reach storage). */
   squareTokens(centerId: string): Promise<StoredSquareTokens | undefined>;
   putSquareTokens(centerId: string, tokens: StoredSquareTokens): Promise<void>;
@@ -53,7 +60,7 @@ export interface StoredSquareTokens { merchantId: string; accessToken: string; r
 export type SquareTokenStore = Pick<StorageBackend, 'squareTokens' | 'putSquareTokens' | 'removeSquareTokens'>;
 
 /** Which center each Square subscription pays for, kept beside the centers. */
-export type SubscriptionIndex = Pick<StorageBackend, 'subscriptionCenter' | 'claimSubscription' | 'putCheckout' | 'checkoutCenter'>;
+export type SubscriptionIndex = Pick<StorageBackend, 'subscriptionCenter' | 'claimSubscription' | 'putCheckout' | 'checkoutCenter' | 'putSignup' | 'signupFor'>;
 
 /** The records of every center the API serves. */
 export interface CenterData {
@@ -300,6 +307,8 @@ export function createPersistence(backend: StorageBackend, options: { seedDemo?:
       claimSubscription: (id, centerId, customerId) => backend.claimSubscription(id, centerId, customerId),
       putCheckout: (email, centerId) => backend.putCheckout(email, centerId),
       checkoutCenter: email => backend.checkoutCenter(email),
+      putSignup: (email, signup) => backend.putSignup(email, signup),
+      signupFor: email => backend.signupFor(email),
     },
     squareTokens: {
       squareTokens: centerId => backend.squareTokens(centerId),
@@ -327,6 +336,7 @@ export function memorySquareTokens(): SquareTokenStore {
 export function memorySubscriptionIndex(): SubscriptionIndex {
   const subscriptions = new Map<string, string>();
   const checkouts = new Map<string, { centerId: string; at: number }>();
+  const signups = new Map<string, PendingSignup & { at: number }>();
   return {
     async subscriptionCenter(id) { return subscriptions.get(id); },
     async claimSubscription(id, centerId) {
@@ -337,6 +347,11 @@ export function memorySubscriptionIndex(): SubscriptionIndex {
     async checkoutCenter(email) {
       const found = checkouts.get(email.trim().toLowerCase());
       return found && Date.now() - found.at < 30 * 86_400_000 ? found.centerId : undefined;
+    },
+    async putSignup(email, signup) { signups.set(email.trim().toLowerCase(), { centerName: signup.centerName, directorName: signup.directorName, at: Date.now() }); },
+    async signupFor(email) {
+      const found = signups.get(email.trim().toLowerCase());
+      return found && Date.now() - found.at < 30 * 86_400_000 ? { centerName: found.centerName, directorName: found.directorName } : undefined;
     },
   };
 }
@@ -405,6 +420,11 @@ export function supabaseBackend(url: string, publishableKey: string, storageKey:
     claimSubscription: async (id, centerId, customerId) => (await rpc<{ centerId: string }>('compass_subscription_claim', JSON.stringify({ p_key: storageKey, p_subscription: id, p_center: centerId, p_customer: customerId }))).centerId,
     putCheckout: async (email, centerId) => { await rpc('compass_checkout_put', JSON.stringify({ p_key: storageKey, p_email: email, p_center: centerId })); },
     checkoutCenter: async email => (await rpc<{ centerId: string | null }>('compass_checkout_get', JSON.stringify({ p_key: storageKey, p_email: email }))).centerId ?? undefined,
+    putSignup: async (email, signup) => { await rpc('compass_signup_put', JSON.stringify({ p_key: storageKey, p_email: email, p_center_name: signup.centerName, p_director_name: signup.directorName })); },
+    signupFor: async email => {
+      const found = await rpc<{ centerName: string | null; directorName: string | null }>('compass_signup_get', JSON.stringify({ p_key: storageKey, p_email: email }));
+      return found.centerName && found.directorName ? { centerName: found.centerName, directorName: found.directorName } : undefined;
+    },
     squareTokens: async centerId => (await rpc<StoredSquareTokens | null>('compass_square_tokens_get', JSON.stringify({ p_key: storageKey, p_center: centerId }))) ?? undefined,
     putSquareTokens: async (centerId, tokens) => {
       await rpc('compass_square_tokens_put', JSON.stringify({ p_key: storageKey, p_center: centerId, p_merchant: tokens.merchantId, p_access: tokens.accessToken, p_refresh: tokens.refreshToken, p_expires: tokens.expiresAt || null, p_scopes: tokens.scopes }));

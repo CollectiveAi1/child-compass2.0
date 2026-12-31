@@ -25,6 +25,8 @@ export interface AccountContext {
   appUrl(req: Request): string;
   /** Plans with a public Square checkout link, for the sign-in page. */
   plans?: () => PlanOffer[];
+  /** Plans a new center can sign up for on the sign-in page (POST /api/auth/subscribe), when center subscriptions are on. */
+  subscribePlans?: () => PlanOffer[];
   /** Emails to the people who run Child Care Compass, e.g. when a new center subscribes. */
   alerts?: AdminAlerts;
   /** The time zone alert emails give times in (IANA name). */
@@ -179,7 +181,8 @@ export function registerAccountRoutes(app: Express, ctx: AccountContext) {
 
   app.get('/api/auth/config', (_req, res) => {
     const plans = ctx.plans?.() ?? [];
-    const config: AuthConfig = { demo: ctx.demoLogin, password: realSignIn(), signup: realSignIn() && ctx.openSignup, ...(plans.length ? { plans } : {}) };
+    const subscribe = realSignIn() ? ctx.subscribePlans?.() ?? [] : [];
+    const config: AuthConfig = { demo: ctx.demoLogin, password: realSignIn(), signup: realSignIn() && ctx.openSignup, ...(plans.length ? { plans } : {}), ...(subscribe.length ? { subscribe } : {}) };
     res.json(config);
   });
 
