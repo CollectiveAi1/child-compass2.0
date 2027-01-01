@@ -153,9 +153,9 @@ export function createSeedStore(): DemoStore {
       enrolledOn: ahead(-(6 + index * 21)),
       guardianName: guardianNames[index],
       guardianPhone: `(614) 555-02${(10 + index).toString()}`,
-      // Two Title 20 families: the state pays their weekly rate, one owes a co-pay.
-      subsidy: index === 5 ? { program: 'Title 20', caseNumber: 'ODJFS-2041-336', weeklyRate: 26800, weeklyCopay: 2500 }
-        : index === 9 ? { program: 'Title 20', caseNumber: 'ODJFS-2041-518', weeklyRate: 24100, weeklyCopay: 0 } : undefined,
+      // Two subsidy families: the state pays their weekly rate, one owes a co-pay.
+      subsidy: index === 5 ? { program: 'State subsidy', caseNumber: '2041-336', weeklyRate: 26800, weeklyCopay: 2500 }
+        : index === 9 ? { program: 'State subsidy', caseNumber: '2041-518', weeklyRate: 24100, weeklyCopay: 0 } : undefined,
       medical: medicalFor(index, allergies),
     };
   });
@@ -180,7 +180,7 @@ export function createSeedStore(): DemoStore {
     { id: 'invoice-3', centerId: center.id, guardianId: 'user-parent-2', childId: 'child-2', amount: 124000, dueDate: ahead(-2), status: 'overdue', description: 'July tuition' },
     { id: 'invoice-4', centerId: center.id, guardianId: 'user-parent-2', childId: 'child-2', amount: 119500, dueDate: ahead(-27), status: 'paid', description: 'June tuition', paidAt: ago(38_500), method: 'ACH transfer' },
     { id: 'invoice-5', centerId: center.id, guardianId: 'user-parent', childId: 'child-1', amount: 4500, dueDate: ahead(9), status: 'due', description: 'Field trip fee — Zoo Adventure' },
-    { id: 'invoice-6', centerId: center.id, guardianId: '', childId: 'child-6', amount: 107200, dueDate: ahead(-6), status: 'paid', description: 'July tuition (Title 20 subsidy) — Zoe Davis', paidAt: ago(7_000), method: 'State subsidy (Title 20)', reference: 'ODJFS-PMT-118274' },
+    { id: 'invoice-6', centerId: center.id, guardianId: '', childId: 'child-6', amount: 107200, dueDate: ahead(-6), status: 'paid', description: 'July tuition (State subsidy) — Zoe Davis', paidAt: ago(7_000), method: 'State subsidy', reference: 'PMT-118274' },
     { id: 'invoice-7', centerId: center.id, guardianId: '', childId: 'child-6', amount: 10000, dueDate: ahead(3), status: 'due', description: 'July co-pay — Davis family' },
   ];
   const curriculum: Curriculum[] = [

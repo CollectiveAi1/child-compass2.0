@@ -128,7 +128,7 @@ function NewInvoiceModal({ data, onClose }: { data: DashboardData; onClose: () =
 function RecordPaymentModal({ invoice, childName, onClose }: { invoice: Invoice; childName: string; onClose: () => void }) {
   const record = useRecordPayment();
   // Subsidy invoices default straight to the state-funds method.
-  const [method, setMethod] = useState(/\(title 20\)|subsidy/i.test(invoice.description) ? 'State subsidy (Title 20)' : 'Card (in person)');
+  const [method, setMethod] = useState(/\(title 20\)|subsidy/i.test(invoice.description) ? 'State subsidy' : 'Card (in person)');
   const [reference, setReference] = useState('');
   const [amount, setAmount] = useState(dollars(invoice.amount));
   return <Modal title="Record payment" eyebrow={childName} onClose={onClose}>
@@ -141,10 +141,10 @@ function RecordPaymentModal({ invoice, childName, onClose }: { invoice: Invoice;
       <div className="form-row">
         <label>Amount received (USD)<input type="number" min="0.01" step="0.01" required value={amount} onChange={event => setAmount(event.target.value)}/></label>
         <label>Payment method<select value={method} onChange={event => setMethod(event.target.value)}>
-          <option>Card (in person)</option><option>ACH transfer</option><option>Check</option><option>Cash</option><option>State subsidy (Title 20)</option>
+          <option>Card (in person)</option><option>ACH transfer</option><option>Check</option><option>Cash</option><option>State subsidy</option>
         </select></label>
       </div>
-      <label>Payment # / reference ID (optional)<input maxLength={60} value={reference} onChange={event => setReference(event.target.value)} placeholder="e.g. ODJFS remittance or check number"/></label>
+      <label>Payment # / reference ID (optional)<input maxLength={60} value={reference} onChange={event => setReference(event.target.value)} placeholder="e.g. state remittance or check number"/></label>
       <p className="empty-note">If the state paid a different amount, enter what was actually received — the invoice adjusts to match, and the reference # ties it back to the remittance.</p>
       <div className="modal-actions"><Button type="button" className="button-ghost" onClick={onClose}>Cancel</Button><Button className="button-teal" disabled={record.isPending || !Number(amount)}>{record.isPending ? 'Recording…' : 'Mark as paid'}</Button></div>
     </form>
@@ -235,7 +235,7 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
 
     {subsidized.length ? <article className="panel table-panel">
       <header>
-        <div><h2><HandCoins size={18} className="head-icon"/> Subsidy families (Title 20)</h2><p>The state pays these families’ tuition weekly — weekly billing splits each child into a state invoice plus the family co-pay.</p></div>
+        <div><h2><HandCoins size={18} className="head-icon"/> Subsidy families</h2><p>The state pays these families’ tuition weekly — weekly billing splits each child into a state invoice plus the family co-pay.</p></div>
         <span className="muted-count">{subsidized.length} {subsidized.length === 1 ? 'child' : 'children'}</span>
       </header>
       <div className="table-scroll">
@@ -251,7 +251,7 @@ export function BillingTab({ data, openRecord, onRecordHandled }: { data: Dashbo
           </tr>)}</tbody>
         </table>
       </div>
-      <p className="empty-note">Set a family’s subsidy rate and co-pay from the child’s profile: Children tab → Edit → Subsidy / Title 20 funding. When the state payment arrives, use “Record payment” and enter the payment # to reconcile it.</p>
+      <p className="empty-note">Set a family’s subsidy rate and co-pay from the child’s profile: Children tab → Edit → Subsidy funding. When the state payment arrives, use “Record payment” and enter the payment # to reconcile it.</p>
     </article> : null}
 
     <article className="panel table-panel">

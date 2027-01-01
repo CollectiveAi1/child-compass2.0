@@ -173,7 +173,7 @@ export function ViolationsSection({ data }: { data: DashboardData }) {
         if (await save.attempt(() => create.mutateAsync({ code: form.code, description: form.description, severity: form.severity as 'low', citedOn: form.citedOn, inspectionId: form.inspectionId || undefined }))) setAdding(false);
       }}>
         <div className="form-row">
-          <label>Rule code<input required maxLength={40} value={form.code} onChange={event => setForm({ ...form, code: event.target.value })} placeholder="5101:2-12-15"/></label>
+          <label>Rule code<input required maxLength={40} value={form.code} onChange={event => setForm({ ...form, code: event.target.value })} placeholder="e.g. your state’s rule number"/></label>
           <label>Cited on<input type="date" required value={form.citedOn} onChange={event => setForm({ ...form, citedOn: event.target.value })}/></label>
         </div>
         <div className="form-row">

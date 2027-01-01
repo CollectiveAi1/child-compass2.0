@@ -138,7 +138,7 @@ function syncTodayAttendanceLog(child: Child) {
 }
 
 // Generates this week's tuition invoices for every enrolled child. Subsidized
-// families (Title 20) split into the state's weekly rate plus the family
+// families split into the state's weekly rate plus the family
 // co-pay; everyone else is billed their classroom's weekly rate. Idempotent:
 // charges already invoiced for the week are skipped, so it can run on demand
 // or lazily on every dashboard load.

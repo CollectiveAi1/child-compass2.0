@@ -10,7 +10,7 @@
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     return monday.toISOString().slice(0, 10);
   };
-  // Mirrors the server's recurring tuition generator. Subsidized (Title 20)
+  // Mirrors the server's recurring tuition generator. Subsidized
   // children split into the state's weekly rate plus the family co-pay;
   // everyone else gets their classroom's weekly rate. Idempotent by description.
   function runWeeklyBilling(centerId) {

@@ -44,7 +44,7 @@ export function EligibilitySection({ data }: { data: DashboardData }) {
             <td><span className="cell-person"><Avatar label={`${child.firstName} ${child.lastName}`} tone={child.avatar} size="sm"/><b>{child.firstName} {child.lastName}</b></span></td>
             <td>{roomName(data, child.classroomId)}</td>
             <td>{profile?.enrollmentFormDate ? fmtShortDate(profile.enrollmentFormDate) : '—'}</td>
-            <td>{profile ? (profile.titleXX ? 'Free (Title XX)' : profile.category === 'pending' ? 'Pending' : CATEGORY_LABEL[profile.category]) : '—'}<small>Claims as {CATEGORY_LABEL[categoryOn(profile, todayIso())].toLowerCase()} today</small></td>
+            <td>{profile ? (profile.titleXX ? 'Free (subsidy)' : profile.category === 'pending' ? 'Pending' : CATEGORY_LABEL[profile.category]) : '—'}<small>Claims as {CATEGORY_LABEL[categoryOn(profile, todayIso())].toLowerCase()} today</small></td>
             <td>{profile?.determinationDate ? fmtShortDate(profile.determinationDate) : '—'}</td>
             <td>{profile?.expiresOn ? fmtShortDate(profile.expiresOn) : '—'}</td>
             <td><span className={`pill pill-${status.tone === 'ok' ? 'teal' : status.tone === 'warn' ? 'amber' : 'red'}`}>{status.label}</span></td>
@@ -87,7 +87,7 @@ function ProfileModal({ data, child, onClose }: { data: DashboardData; child: Ch
         <label>Determination date<input type="date" value={form.determinationDate} onChange={event => set({ determinationDate: event.target.value })}/></label>
         <label>Determined by<input value={form.certifiedBy} maxLength={80} placeholder="Staff member who reviewed the application" onChange={event => set({ certifiedBy: event.target.value })}/></label>
       </div>
-      <label className="checkbox-line"><input type="checkbox" checked={form.titleXX} onChange={event => set({ titleXX: event.target.checked })}/> Title XX (state child care assistance): claims as free</label>
+      <label className="checkbox-line"><input type="checkbox" checked={form.titleXX} onChange={event => set({ titleXX: event.target.checked })}/> Receives a child care subsidy (Title XX): claims as free</label>
       <label>Signed form or application on file<select value={form.documentId} onChange={event => set({ documentId: event.target.value })}><option value="">None linked</option>{files.map(file => <option key={file.id} value={file.id}>{file.name}</option>)}</select><span className="field-hint">Upload it under Files with directors-only sharing, then link it here.</span></label>
       <div className="form-row">
         <label>Infant feeding instructions<textarea rows={2} maxLength={500} value={form.infantFeeding} onChange={event => set({ infantFeeding: event.target.value })}/></label>

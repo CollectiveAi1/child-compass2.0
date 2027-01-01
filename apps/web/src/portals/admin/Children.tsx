@@ -62,7 +62,7 @@ function AddChildModal({ data, onClose }: { data: DashboardData; onClose: () => 
 function EditProfileModal({ data, child, onClose }: { data: DashboardData; child: Child; onClose: () => void }) {
   const update = useUpdateChild();
   const [form, setForm] = useState({ classroomId: child.classroomId, guardianName: child.guardianName ?? '', guardianPhone: child.guardianPhone ?? '', allergies: child.allergies.join(', '), notes: child.notes, authorizedPickup: child.authorizedPickup.join(', ') });
-  const [subsidy, setSubsidy] = useState({ enabled: Boolean(child.subsidy), program: child.subsidy?.program ?? 'Title 20', caseNumber: child.subsidy?.caseNumber ?? '', weeklyRate: dollars(child.subsidy?.weeklyRate ?? 0), weeklyCopay: dollars(child.subsidy?.weeklyCopay ?? 0) });
+  const [subsidy, setSubsidy] = useState({ enabled: Boolean(child.subsidy), program: child.subsidy?.program ?? 'State subsidy', caseNumber: child.subsidy?.caseNumber ?? '', weeklyRate: dollars(child.subsidy?.weeklyRate ?? 0), weeklyCopay: dollars(child.subsidy?.weeklyCopay ?? 0) });
   return <Modal title={`Edit ${child.firstName}’s profile`} eyebrow="Child profile" onClose={onClose} wide>
     <form className="stacked-form" onSubmit={async event => {
       event.preventDefault();
@@ -82,15 +82,15 @@ function EditProfileModal({ data, child, onClose }: { data: DashboardData; child
         <label>Guardian phone<input maxLength={30} value={form.guardianPhone} onChange={event => setForm({ ...form, guardianPhone: event.target.value })}/></label>
       </div>
       <label>Authorized pickup (comma separated)<input value={form.authorizedPickup} onChange={event => setForm({ ...form, authorizedPickup: event.target.value })}/></label>
-      <fieldset className="mini-fieldset"><legend>Subsidy / Title 20 funding</legend>
+      <fieldset className="mini-fieldset"><legend>Subsidy funding</legend>
         <label className="toggle-chip">
           <input type="checkbox" checked={subsidy.enabled} onChange={event => setSubsidy({ ...subsidy, enabled: event.target.checked })}/>
           <span>This family receives subsidized funding</span>
         </label>
         {subsidy.enabled ? <>
           <div className="form-row">
-            <label>Program<input required maxLength={60} value={subsidy.program} onChange={event => setSubsidy({ ...subsidy, program: event.target.value })}/></label>
-            <label>Case # / ID<input maxLength={40} value={subsidy.caseNumber} onChange={event => setSubsidy({ ...subsidy, caseNumber: event.target.value })} placeholder="ODJFS-…"/></label>
+            <label>Program<input required maxLength={60} value={subsidy.program} onChange={event => setSubsidy({ ...subsidy, program: event.target.value })} placeholder="e.g. your state’s child care assistance"/></label>
+            <label>Case # / ID<input maxLength={40} value={subsidy.caseNumber} onChange={event => setSubsidy({ ...subsidy, caseNumber: event.target.value })} placeholder="e.g. 2041-336"/></label>
           </div>
           <div className="form-row">
             <label>State pays weekly (USD)<input type="number" min="0" step="0.01" required value={subsidy.weeklyRate} onChange={event => setSubsidy({ ...subsidy, weeklyRate: event.target.value })}/></label>
