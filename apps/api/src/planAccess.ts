@@ -43,7 +43,7 @@ export function requireFeature(feature: PlanFeature) {
   };
 }
 
-export const DEFAULT_SUPPORT_EMAIL = 'support@childcompass.app';
+export const DEFAULT_SUPPORT_EMAIL = 'support@childcarecompass.net';
 
 /** Where the center asks for help: COMPASS_SUPPORT_EMAIL, flagged priority on Professional. */
 export function supportContact(env: NodeJS.ProcessEnv = process.env): SupportContact {

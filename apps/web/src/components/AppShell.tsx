@@ -29,7 +29,7 @@ interface AppShellProps {
 /** A mail to support, marked priority for Professional centers so it is answered first. */
 export function supportMailto(support: SupportContact | undefined, centerName: string): string {
   const subject = `${support?.priority ? 'PRIORITY · ' : ''}Support request from ${centerName}`;
-  return `mailto:${support?.email ?? 'support@childcompass.app'}?subject=${encodeURIComponent(subject)}`;
+  return `mailto:${support?.email ?? 'support@childcarecompass.net'}?subject=${encodeURIComponent(subject)}`;
 }
 
 export function AppShell({ children, navigation, active, onNavigate, mobile = false, title, centerName = 'Bright Path Learning Center', centerDetail, notifications = [], support }: AppShellProps) {
