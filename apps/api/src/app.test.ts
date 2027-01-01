@@ -210,11 +210,11 @@ describe('Child Care Compass API', () => {
     const response = await request(app)
       .post('/api/invoices/invoice-7/record-payment')
       .set('Authorization', `Bearer ${token}`)
-      .send({ method: 'State subsidy (Title 20)', reference: 'ODJFS-PMT-90417', amount: 9500 });
+      .send({ method: 'State subsidy', reference: 'PMT-90417', amount: 9500 });
     expect(response.status).toBe(200);
     expect(response.body.status).toBe('paid');
-    expect(response.body.method).toBe('State subsidy (Title 20)');
-    expect(response.body.reference).toBe('ODJFS-PMT-90417');
+    expect(response.body.method).toBe('State subsidy');
+    expect(response.body.reference).toBe('PMT-90417');
     expect(response.body.amount).toBe(9500);
   });
 
@@ -380,7 +380,7 @@ describe('Child Care Compass API', () => {
     const before = (await request(app).get('/api/dashboard').set('Authorization', `Bearer ${token}`)).body.invoices.length;
     const first = await request(app).post('/api/billing/run-weekly').set('Authorization', `Bearer ${token}`).send({});
     expect(first.status).toBe(200);
-    // 16 private-pay children + 2 invoices for Zoe (Title 20 rate + co-pay) + 1 for Ezra (co-pay is $0).
+    // 16 private-pay children + 2 invoices for Zoe (subsidy rate + co-pay) + 1 for Ezra (co-pay is $0).
     expect(first.body.created).toBe(19);
     const second = await request(app).post('/api/billing/run-weekly').set('Authorization', `Bearer ${token}`).send({});
     expect(second.body.created).toBe(0);
@@ -389,24 +389,24 @@ describe('Child Care Compass API', () => {
     const weekly = dashboard.body.invoices.find((invoice: { childId: string; description: string }) => invoice.childId === 'child-1' && invoice.description.startsWith('Weekly tuition'));
     expect(weekly.amount).toBe(31000);
     expect(weekly.description).toContain('Sunbeam Studio');
-    // Zoe Davis is on Title 20: the state's invoice carries her subsidy rate and
+    // Zoe Davis is on a subsidy: the state's invoice carries her subsidy rate and
     // the family's co-pay bills separately, replacing the classroom rate.
     const zoeInvoices = dashboard.body.invoices.filter((invoice: { childId: string; description: string }) => invoice.childId === 'child-6' && invoice.description.includes('week of'));
     expect(zoeInvoices).toHaveLength(2);
-    expect(zoeInvoices.find((invoice: { description: string }) => invoice.description.includes('(Title 20)')).amount).toBe(26800);
+    expect(zoeInvoices.find((invoice: { description: string }) => invoice.description.includes('(State subsidy)')).amount).toBe(26800);
     expect(zoeInvoices.find((invoice: { description: string }) => invoice.description.startsWith('Weekly co-pay')).amount).toBe(2500);
     const ezra = dashboard.body.invoices.filter((invoice: { childId: string; description: string }) => invoice.childId === 'child-10' && invoice.description.includes('week of'));
     expect(ezra).toHaveLength(1);
     expect(ezra[0].amount).toBe(24100);
   });
 
-  it('stores a Title 20 subsidy on a child and clearing it restores the classroom rate', async () => {
+  it('stores a subsidy on a child and clearing it restores the classroom rate', async () => {
     const { app } = createApp();
     const token = await login(app, 'admin@compass.demo');
     const updated = await request(app)
       .patch('/api/children/child-3')
       .set('Authorization', `Bearer ${token}`)
-      .send({ subsidy: { program: 'Title 20', caseNumber: 'ODJFS-2041-777', weeklyRate: 25000, weeklyCopay: 3000 } });
+      .send({ subsidy: { program: 'State subsidy', caseNumber: '2041-777', weeklyRate: 25000, weeklyCopay: 3000 } });
     expect(updated.status).toBe(200);
     expect(updated.body.subsidy.weeklyRate).toBe(25000);
     await request(app).post('/api/billing/run-weekly').set('Authorization', `Bearer ${token}`).send({});

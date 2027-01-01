@@ -23,7 +23,7 @@ export function SettingsTab({ data }: { data: DashboardData }) {
     <section className="stat-grid stat-grid-4">
       <StatCard icon={<Building2/>} tone="blue" label="Licensed Capacity" value={data.center.capacity} sub={`${data.children.length} currently enrolled`}/>
       <StatCard icon={<Users/>} tone="teal" label="Classrooms" value={data.classrooms.length} sub={data.classrooms.map(room => room.name).join(' · ')}/>
-      <StatCard icon={<ShieldCheck/>} tone="green" label="License" value={data.center.license} sub="Ohio Early Learning Center"/>
+      <StatCard icon={<ShieldCheck/>} tone="green" label="License" value={data.center.license} sub="State child care license"/>
       <StatCard icon={<Users/>} tone="purple" label="Team" value={data.staff.length} sub="Active staff accounts"/>
     </section>
 

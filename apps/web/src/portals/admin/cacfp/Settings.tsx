@@ -47,7 +47,7 @@ export function SettingsSection({ data }: { data: DashboardData }) {
         </div>
         <div className="form-row">
           {form.participation === 'sponsored' ? <label>Sponsor name<input maxLength={120} value={form.sponsorName ?? ''} onChange={event => set({ sponsorName: event.target.value })}/></label> : null}
-          <label>Program identifiers<input maxLength={160} value={form.programIds ?? ''} placeholder="e.g. Ohio IRN, agreement number" onChange={event => set({ programIds: event.target.value })}/></label>
+          <label>Program identifiers<input maxLength={160} value={form.programIds ?? ''} placeholder="e.g. state site ID, agreement number" onChange={event => set({ programIds: event.target.value })}/></label>
         </div>
       </div>
     </article>

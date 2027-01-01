@@ -86,7 +86,7 @@ export function eligibilityReport(data: DashboardData): ReportTable {
   const profiles = data.cacfpProfiles ?? [];
   return {
     title: 'CACFP eligibility roster', subtitle: 'Enrollment forms, eligibility categories and expirations',
-    columns: ['Child', 'Classroom', 'Enrollment form', 'Category', 'Title XX', 'Determined', 'Determined by', 'Expires', 'Form on file'],
+    columns: ['Child', 'Classroom', 'Enrollment form', 'Category', 'Subsidy (Title XX)', 'Determined', 'Determined by', 'Expires', 'Form on file'],
     rows: data.children.map(child => { const profile = profiles.find(item => item.childId === child.id); return [`${child.firstName} ${child.lastName}`, roomName(data, child.classroomId), profile?.enrollmentFormDate ?? 'Missing', profile ? (profile.category === 'pending' ? 'Pending' : CATEGORY_LABEL[profile.category]) : '—', profile?.titleXX ? 'Yes' : 'No', profile?.determinationDate ?? '—', profile?.certifiedBy ?? '—', profile?.expiresOn ?? '—', profile?.documentId ? data.documents.find(doc => doc.id === profile.documentId)?.name ?? 'Linked' : 'No']; }),
   };
 }

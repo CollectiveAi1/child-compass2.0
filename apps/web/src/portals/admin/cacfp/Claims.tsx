@@ -42,7 +42,7 @@ export function ClaimsSection({ data, openId, onOpen }: { data: DashboardData; o
         <span className={`status-select ${claimTone(item.status)}`}>{CLAIM_STATUS_LABEL[item.status] ?? item.status}</span>
       </button>; })}
       {!data.cacfpClaims.length ? <p className="table-empty">No claims yet. Start this month’s claim when you begin recording meals.</p> : null}
-      <p className="empty-note">Official claims are filed with your state agency or sponsor (in Ohio, through CRRS). This page prepares the records; payment timing is set by the state.</p>
+      <p className="empty-note">Official claims are filed with your state agency or sponsor, in its own claim system. This page prepares the records; payment timing is set by the state.</p>
     </article>
     {creating ? <NewClaimModal data={data} onClose={() => setCreating(false)} onStarted={id => onOpen(id)}/> : null}
   </>;

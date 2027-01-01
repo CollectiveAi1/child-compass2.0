@@ -453,7 +453,7 @@ export interface ChildMedical {
   emergencyContacts: EmergencyContact[];
 }
 
-// State-subsidized funding (e.g. Title 20) for one child, in cents. The state
+// State-subsidized funding (child care assistance) for one child, in cents. The state
 // pays weeklyRate each week and the family owes weeklyCopay; caseNumber ties
 // payments back to the county case file.
 export interface ChildSubsidy {
